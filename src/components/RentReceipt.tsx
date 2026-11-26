@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FiCheck, FiDownload, FiPrinter, FiShare2, FiX } from 'react-icons/fi';
 import { toBlob } from 'html-to-image';
 import toast from 'react-hot-toast';
@@ -35,7 +35,17 @@ export default function RentReceipt({ payment, onClose }: ReceiptProps) {
     const receiptRef = useRef<HTMLDivElement>(null);
     const fallbackIdRef = useRef<number>(Date.now());
     const [sharing, setSharing] = useState(false);
-    const [shareHint, setShareHint] = useState<{ type: 'copied' | 'downloaded'; waUrl: string } | null>(null);
+    const [waApiConfigured, setWaApiConfigured] = useState(false);
+    const [shareHint, setShareHint] = useState<{ type: 'sent' | 'copied' | 'downloaded'; waUrl: string } | null>(null);
+
+    useEffect(() => {
+        let active = true;
+        fetch('/api/whatsapp/send')
+            .then(r => r.json())
+            .then(d => { if (active && d?.configured) setWaApiConfigured(true); })
+            .catch(() => {});
+        return () => { active = false; };
+    }, []);
 
     const fmt = (n: number) => `KES ${(n || 0).toLocaleString()}`;
     const now = new Date(payment.payment_date);
@@ -163,47 +173,76 @@ export default function RentReceipt({ payment, onClose }: ReceiptProps) {
         }
     };
 
+    const shareViaDeviceFallback = async (blobPromise: Promise<Blob>, waUrl: string, filename: string) => {
+        const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+        if (isMobile) {
+            const blob = await blobPromise;
+            const file = new File([blob], filename, { type: 'image/png' });
+            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                try {
+                    await navigator.share({
+                        title: `Rent Receipt - ${payment.tenant_name}`,
+                        files: [file],
+                    });
+                    return;
+                } catch (err: any) {
+                    if (err?.name === 'AbortError') return;
+                }
+            }
+            downloadReceiptBlob(blob);
+            setShareHint({ type: 'downloaded', waUrl });
+            toast.success('Receipt image saved — attach it in WhatsApp');
+            window.open(waUrl, '_blank');
+            return;
+        }
+
+        // Desktop (Windows / macOS): Copy exact 80mm receipt PNG to clipboard & open WhatsApp chat
+        const { copied, blob } = await copyBlobToClipboard(blobPromise);
+        if (copied) {
+            setShareHint({ type: 'copied', waUrl });
+            toast.success('Exact receipt image copied! Press Ctrl+V in WhatsApp to send.', { duration: 5000 });
+        } else {
+            downloadReceiptBlob(blob);
+            setShareHint({ type: 'downloaded', waUrl });
+            toast.success('Receipt image downloaded! Drag or attach it in WhatsApp.', { duration: 5000 });
+        }
+        window.open(waUrl, '_blank');
+    };
+
     const handleShare = async () => {
         setSharing(true);
         setShareHint(null);
         try {
             const waPhone = normalizeWaPhone(payment.phone);
             const waUrl = waPhone ? `https://wa.me/${waPhone}` : 'https://wa.me/';
-            const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+            const filename = `${receiptNo}-${(payment.tenant_name || 'Receipt').replace(/[^a-z0-9]+/gi, '_')}.png`;
             const blobPromise = captureReceiptBlob();
 
-            if (isMobile) {
+            // 1. Automated Server Send via Meta WhatsApp Cloud API (if configured in Messaging Hub)
+            if (waApiConfigured && waPhone) {
                 const blob = await blobPromise;
-                const file = new File([blob], `${receiptNo}.png`, { type: 'image/png' });
-                if (navigator.canShare && navigator.canShare({ files: [file] })) {
-                    try {
-                        await navigator.share({
-                            title: `Rent Receipt - ${payment.tenant_name}`,
-                            files: [file],
-                        });
-                        return;
-                    } catch (err: any) {
-                        if (err?.name === 'AbortError') return;
-                    }
+                const form = new FormData();
+                form.append('to', waPhone);
+                form.append('messageType', 'image');
+                form.append('caption', `ARMS Rent Receipt ${receiptNo} — ${payment.tenant_name}`);
+                form.append('file', blob, filename);
+
+                const apiRes = await fetch('/api/whatsapp/send', { method: 'POST', body: form });
+                const apiData = await apiRes.json().catch(() => ({}));
+                if (apiRes.ok && apiData?.success) {
+                    setShareHint({ type: 'sent', waUrl });
+                    toast.success(`Exact receipt image sent automatically to ${payment.tenant_name}'s WhatsApp!`, { duration: 5000 });
+                    return;
                 }
-                downloadReceiptBlob(blob);
-                setShareHint({ type: 'downloaded', waUrl });
-                toast.success('Receipt image saved — attach it in WhatsApp');
-                window.open(waUrl, '_blank');
+                if (!apiData?.notConfigured) {
+                    toast.error(`Cloud API: ${apiData?.error || 'Could not auto-send'} — falling back to WhatsApp chat`, { duration: 4000 });
+                }
+                await shareViaDeviceFallback(Promise.resolve(blob), waUrl, filename);
                 return;
             }
 
-            // Desktop (Windows / macOS): Copy exact 80mm receipt PNG to clipboard & open WhatsApp chat
-            const { copied, blob } = await copyBlobToClipboard(blobPromise);
-            if (copied) {
-                setShareHint({ type: 'copied', waUrl });
-                toast.success('Exact receipt image copied! Press Ctrl+V in WhatsApp to send.', { duration: 5000 });
-            } else {
-                downloadReceiptBlob(blob);
-                setShareHint({ type: 'downloaded', waUrl });
-                toast.success('Receipt image downloaded! Drag or attach it in WhatsApp.', { duration: 5000 });
-            }
-            window.open(waUrl, '_blank');
+            // 2. Direct Mobile Share / Desktop Clipboard + WhatsApp Chat
+            await shareViaDeviceFallback(blobPromise, waUrl, filename);
         } catch (err: any) {
             toast.error(err?.message || 'Failed to prepare receipt image for WhatsApp');
         } finally {
@@ -225,7 +264,7 @@ export default function RentReceipt({ payment, onClose }: ReceiptProps) {
                             disabled={sharing}
                             className="flex items-center gap-1.5 px-3 py-2 bg-green-600 text-white rounded-xl text-xs font-bold hover:bg-green-700 transition shadow-sm disabled:opacity-60"
                         >
-                            <FiShare2 size={14} /> {sharing ? 'Preparing…' : 'WhatsApp'}
+                            <FiShare2 size={14} /> {sharing ? (waApiConfigured ? 'Sending…' : 'Preparing…') : 'WhatsApp'}
                         </button>
                         <button
                             onClick={handleDownloadImage}
@@ -243,9 +282,11 @@ export default function RentReceipt({ payment, onClose }: ReceiptProps) {
                     <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-2 text-[11px] text-emerald-800 font-semibold no-print">
                         <span className="flex items-center gap-1.5">
                             <FiCheck size={13} className="text-emerald-600 flex-shrink-0" />
-                            {shareHint.type === 'copied'
-                                ? 'Receipt image copied! Press Ctrl+V in WhatsApp to send.'
-                                : 'Receipt image saved! Attach/drag the PNG file into WhatsApp.'}
+                            {shareHint.type === 'sent'
+                                ? `Exact receipt image sent directly to ${payment.tenant_name}'s WhatsApp!`
+                                : shareHint.type === 'copied'
+                                    ? 'Receipt image copied! Press Ctrl+V in WhatsApp to send.'
+                                    : 'Receipt image saved! Attach/drag the PNG file into WhatsApp.'}
                         </span>
                         <a
                             href={shareHint.waUrl}
