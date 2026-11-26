@@ -355,6 +355,7 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
             toast.success('Payment recorded successfully!');
             const balanceBefore = totalToPayWithPenalty;
             setShowReceipt({
+                payment_id: (result as any)?.payment_id,
                 tenant_name: tenant.tenant_name,
                 phone: tenant.phone || '',
                 id_number: tenant.id_number || '',

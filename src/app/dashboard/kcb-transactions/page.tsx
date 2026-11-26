@@ -997,6 +997,7 @@ function KcbBuniTransactionsContent() {
                                                     <button
                                                         type="button"
                                                         onClick={() => setSelectedReceiptPayment({
+                                                            payment_id: p.payment_id,
                                                             tenant_name: tenantName,
                                                             phone: phone,
                                                             id_number: tenant?.id_number || '',

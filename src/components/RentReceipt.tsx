@@ -1,6 +1,8 @@
 'use client';
-import { useRef } from 'react';
-import { FiPrinter, FiShare2, FiX } from 'react-icons/fi';
+import { useMemo, useRef, useState } from 'react';
+import { FiCheck, FiDownload, FiPrinter, FiShare2, FiX } from 'react-icons/fi';
+import { toBlob } from 'html-to-image';
+import toast from 'react-hot-toast';
 
 interface ReceiptProps {
     payment: {
@@ -31,12 +33,18 @@ interface ReceiptProps {
 
 export default function RentReceipt({ payment, onClose }: ReceiptProps) {
     const receiptRef = useRef<HTMLDivElement>(null);
+    const fallbackIdRef = useRef<number>(Date.now());
+    const [sharing, setSharing] = useState(false);
+    const [shareHint, setShareHint] = useState<{ type: 'copied' | 'downloaded'; waUrl: string } | null>(null);
 
     const fmt = (n: number) => `KES ${(n || 0).toLocaleString()}`;
     const now = new Date(payment.payment_date);
     const dateStr = now.toLocaleDateString('en-US', { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
     const timeStr = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const receiptNo = `ARMS-${String(payment.payment_id || Date.now()).slice(-6).padStart(6, '0')}`;
+    const receiptNo = useMemo(
+        () => `ARMS-${String(payment.payment_id || fallbackIdRef.current).slice(-6).padStart(6, '0')}`,
+        [payment.payment_id]
+    );
     const monthLabel = (() => { try { return new Date(payment.payment_month + '-01').toLocaleDateString('en-US', { month: 'long', year: 'numeric' }); } catch { return payment.payment_month || '-'; } })();
 
     // ===== FIFO Allocation Breakdown =====
@@ -85,43 +93,121 @@ export default function RentReceipt({ payment, onClose }: ReceiptProps) {
         setTimeout(() => { w.print(); }, 300);
     };
 
-    const handleShare = async () => {
-        const lines = [
-            `🏠 *ARMS RENT RECEIPT*`,
-            `━━━━━━━━━━━━━━━━━━`,
-            `📄 Receipt: ${receiptNo}`,
-            `📅 ${dateStr} ⏰ ${timeStr}`,
-            ``,
-            `👤 *TENANT*`,
-            `Name: ${payment.tenant_name}`,
-            `Phone: ${payment.phone}`,
-            payment.id_number ? `ID: ${payment.id_number}` : '',
-            `House: ${payment.unit_name}`,
-            `Location: ${payment.location_name}`,
-            ``,
-            `💰 *PAYMENT BREAKDOWN*`,
-            `For Month: ${monthLabel}`,
-            `Monthly Rent: ${fmt(rent)}`,
-            arrears > 0 ? `Previous Arrears: ${fmt(arrears)}` : '',
-            payment.penalty_amount && payment.penalty_amount > 0 ? `⚡ Late Rent Penalty (10%): ${fmt(payment.penalty_amount)}` : '',
-            arrears > 0 || (payment.penalty_amount && payment.penalty_amount > 0) ? `Total Due: ${fmt(totalDue)}` : '',
-            ``,
-            `✅ *AMOUNT PAID: ${fmt(amountPaid)}*`,
-            arrears > 0 ? `  → Arrears Cleared: ${fmt(arrearsPaid)}` : '',
-            `  → Current Rent Paid: ${fmt(currentRentPaid)}`,
-            ``,
-            remainingBalance > 0 ? `⚠️ *BALANCE DUE: ${fmt(remainingBalance)}*` : `✅ *FULLY PAID - NO BALANCE*`,
-            `━━━━━━━━━━━━━━━━━━`,
-            `🏢 Alpha Rental Management System`,
-            `📞 0720316175`,
-            `Developed by Jimhawkins Korir`,
-        ].filter(Boolean).join('\n');
+    const normalizeWaPhone = (phone?: string) => {
+        const digits = (phone || '').replace(/[^0-9]/g, '');
+        if (!digits) return '';
+        if (digits.startsWith('0')) return '254' + digits.slice(1);
+        if (digits.startsWith('7') || digits.startsWith('1')) return '254' + digits;
+        return digits;
+    };
 
-        if (navigator.share) {
-            try { await navigator.share({ title: `Rent Receipt - ${payment.tenant_name}`, text: lines }); } catch { }
-        } else {
-            const waUrl = `https://wa.me/${payment.phone?.replace(/^0/, '254')}?text=${encodeURIComponent(lines)}`;
+    const captureReceiptBlob = async (): Promise<Blob> => {
+        const el = receiptRef.current;
+        if (!el) throw new Error('Receipt preview is not ready');
+        const width = el.offsetWidth;
+        const height = el.scrollHeight || el.offsetHeight;
+        const blob = await toBlob(el, {
+            pixelRatio: 3,
+            backgroundColor: '#ffffff',
+            skipFonts: true,
+            width,
+            height,
+            style: {
+                margin: '0',
+            },
+        });
+        if (!blob) throw new Error('Could not generate receipt image');
+        return blob;
+    };
+
+    const downloadReceiptBlob = (blob: Blob) => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${receiptNo}-${(payment.tenant_name || 'Receipt').replace(/[^a-z0-9]+/gi, '_')}.png`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+    };
+
+    const copyBlobToClipboard = async (blobPromise: Promise<Blob>): Promise<{ copied: boolean; blob: Blob }> => {
+        if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+            try {
+                // Pass Promise<Blob> directly so browsers keep user-activation gesture alive
+                await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobPromise })]);
+                return { copied: true, blob: await blobPromise };
+            } catch {
+                const blob = await blobPromise;
+                try {
+                    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+                    return { copied: true, blob };
+                } catch {
+                    return { copied: false, blob };
+                }
+            }
+        }
+        return { copied: false, blob: await blobPromise };
+    };
+
+    const handleDownloadImage = async () => {
+        setSharing(true);
+        try {
+            const blob = await captureReceiptBlob();
+            downloadReceiptBlob(blob);
+            toast.success(`Saved ${receiptNo}.png`);
+        } catch (err: any) {
+            toast.error(err?.message || 'Failed to save receipt image');
+        } finally {
+            setSharing(false);
+        }
+    };
+
+    const handleShare = async () => {
+        setSharing(true);
+        setShareHint(null);
+        try {
+            const waPhone = normalizeWaPhone(payment.phone);
+            const waUrl = waPhone ? `https://wa.me/${waPhone}` : 'https://wa.me/';
+            const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+            const blobPromise = captureReceiptBlob();
+
+            if (isMobile) {
+                const blob = await blobPromise;
+                const file = new File([blob], `${receiptNo}.png`, { type: 'image/png' });
+                if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                    try {
+                        await navigator.share({
+                            title: `Rent Receipt - ${payment.tenant_name}`,
+                            files: [file],
+                        });
+                        return;
+                    } catch (err: any) {
+                        if (err?.name === 'AbortError') return;
+                    }
+                }
+                downloadReceiptBlob(blob);
+                setShareHint({ type: 'downloaded', waUrl });
+                toast.success('Receipt image saved — attach it in WhatsApp');
+                window.open(waUrl, '_blank');
+                return;
+            }
+
+            // Desktop (Windows / macOS): Copy exact 80mm receipt PNG to clipboard & open WhatsApp chat
+            const { copied, blob } = await copyBlobToClipboard(blobPromise);
+            if (copied) {
+                setShareHint({ type: 'copied', waUrl });
+                toast.success('Exact receipt image copied! Press Ctrl+V in WhatsApp to send.', { duration: 5000 });
+            } else {
+                downloadReceiptBlob(blob);
+                setShareHint({ type: 'downloaded', waUrl });
+                toast.success('Receipt image downloaded! Drag or attach it in WhatsApp.', { duration: 5000 });
+            }
             window.open(waUrl, '_blank');
+        } catch (err: any) {
+            toast.error(err?.message || 'Failed to prepare receipt image for WhatsApp');
+        } finally {
+            setSharing(false);
         }
     };
 
@@ -129,20 +215,51 @@ export default function RentReceipt({ payment, onClose }: ReceiptProps) {
         <div className="modal-overlay" onClick={onClose} style={{ zIndex: 9999 }}>
             <div className="modal-content" style={{ maxWidth: '380px', padding: 0 }} onClick={e => e.stopPropagation()}>
                 {/* Action buttons */}
-                <div className="flex items-center justify-between px-5 py-3 bg-gray-50 border-b border-gray-100 no-print">
-                    <div className="flex gap-2">
-                        <button onClick={handlePrint} className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700 transition shadow-sm">
+                <div className="flex items-center justify-between px-4 py-3 bg-gray-50 border-b border-gray-100 no-print">
+                    <div className="flex items-center gap-1.5">
+                        <button onClick={handlePrint} className="flex items-center gap-1.5 px-3 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700 transition shadow-sm">
                             <FiPrinter size={14} /> Print 80mm
                         </button>
-                        <button onClick={handleShare} className="flex items-center gap-1.5 px-4 py-2 bg-green-600 text-white rounded-xl text-xs font-bold hover:bg-green-700 transition shadow-sm">
-                            <FiShare2 size={14} /> WhatsApp
+                        <button
+                            onClick={handleShare}
+                            disabled={sharing}
+                            className="flex items-center gap-1.5 px-3 py-2 bg-green-600 text-white rounded-xl text-xs font-bold hover:bg-green-700 transition shadow-sm disabled:opacity-60"
+                        >
+                            <FiShare2 size={14} /> {sharing ? 'Preparing…' : 'WhatsApp'}
+                        </button>
+                        <button
+                            onClick={handleDownloadImage}
+                            disabled={sharing}
+                            title="Download Receipt Image (PNG)"
+                            className="flex items-center justify-center p-2 bg-white border border-gray-200 text-gray-700 rounded-xl text-xs font-bold hover:bg-gray-100 transition shadow-xs disabled:opacity-60"
+                        >
+                            <FiDownload size={14} />
                         </button>
                     </div>
                     <button onClick={onClose} className="p-2 rounded-xl text-gray-400 hover:bg-gray-200 hover:text-gray-600 transition"><FiX size={16} /></button>
                 </div>
 
-                {/* Receipt Content — 80mm width with inline styles for correct print */}
-                <div ref={receiptRef} style={{ width: '80mm', margin: '0 auto', padding: '6mm', fontFamily: "Arial, Helvetica, sans-serif", fontSize: '12px', background: '#fff' }}>
+                {shareHint && (
+                    <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-2 text-[11px] text-emerald-800 font-semibold no-print">
+                        <span className="flex items-center gap-1.5">
+                            <FiCheck size={13} className="text-emerald-600 flex-shrink-0" />
+                            {shareHint.type === 'copied'
+                                ? 'Receipt image copied! Press Ctrl+V in WhatsApp to send.'
+                                : 'Receipt image saved! Attach/drag the PNG file into WhatsApp.'}
+                        </span>
+                        <a
+                            href={shareHint.waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-emerald-700 underline font-bold flex-shrink-0"
+                        >
+                            Open Chat
+                        </a>
+                    </div>
+                )}
+
+                {/* Receipt Content — 80mm width with inline styles for correct print & image capture */}
+                <div ref={receiptRef} style={{ width: '80mm', boxSizing: 'border-box', margin: '0 auto', padding: '6mm', fontFamily: "Arial, Helvetica, sans-serif", fontSize: '12px', background: '#fff', color: '#1e293b' }}>
 
                     {/* Header */}
                     <div style={{ textAlign: 'center', borderBottom: '2px dashed #333', paddingBottom: 8, marginBottom: 8 }}>
