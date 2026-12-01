@@ -269,104 +269,152 @@ export async function POST(req: NextRequest) {
 
             if (uErr) throw uErr;
 
-            // ── HANDLE MOVE-IN PRORATION & PENALTY EXEMPTION ON UPDATE ──
-            const newMoveInDate = updates.move_in_date || oldTenant?.move_in_date;
+            // ── HANDLE RENT / NOTES / VACATION / MOVE-IN UPDATES ON BILLS & PENALTIES ──
+            const newMoveInDate = updates.move_in_date || oldTenant?.move_in_date || null;
             const newMonthlyRent = Number(updates.monthly_rent !== undefined ? updates.monthly_rent : oldTenant?.monthly_rent || 0);
+            const activeNotes = updates.notes !== undefined ? updates.notes : oldTenant?.notes;
+            const tenantIsVacation = updates.is_on_vacation ?? oldTenant?.is_on_vacation ?? false;
 
-            if (newMoveInDate && newMonthlyRent > 0) {
-                const moveInMonth = newMoveInDate.slice(0, 7);
-                const isExemptPenalty = isExemptFromMoveInPenalty(moveInMonth, newMoveInDate);
+            const moveInChanged = Boolean(updates.move_in_date && updates.move_in_date !== oldTenant?.move_in_date);
+            const rentChanged = updates.monthly_rent !== undefined && Number(updates.monthly_rent) !== Number(oldTenant?.monthly_rent);
+            const notesChanged = updates.notes !== undefined && updates.notes !== oldTenant?.notes;
+            const vacationChanged = updates.is_on_vacation !== undefined && updates.is_on_vacation !== oldTenant?.is_on_vacation;
 
-                // If moving in on 6th onwards, remove any penalty on the move-in month!
-                if (isExemptPenalty) {
-                    await supabase
-                        .from("arms_penalties")
-                        .delete()
-                        .eq("tenant_id", tenantId)
-                        .eq("billing_month", moveInMonth);
-                }
+            if (newMoveInDate && isExemptFromMoveInPenalty(newMoveInDate.slice(0, 7), newMoveInDate)) {
+                await supabase
+                    .from("arms_penalties")
+                    .delete()
+                    .eq("tenant_id", tenantId)
+                    .eq("billing_month", newMoveInDate.slice(0, 7));
+            }
 
-                // If move_in_date or rent was updated, ensure move-in bill reflects correct prorated rent
-                const moveInChanged = updates.move_in_date && updates.move_in_date !== oldTenant?.move_in_date;
-                const rentChanged = updates.monthly_rent !== undefined && Number(updates.monthly_rent) !== Number(oldTenant?.monthly_rent);
+            if ((moveInChanged || rentChanged || notesChanged || vacationChanged) && newMonthlyRent > 0) {
+                const moveInMonth = newMoveInDate ? newMoveInDate.slice(0, 7) : null;
 
-                if (moveInChanged || rentChanged) {
-                    // Check if move-in bill exists
+                // 1. Update ALL Unpaid & Partial bills to reflect the updated rent/notes/vacation/move-in
+                const { data: unpaidOrPartialBills } = await supabase
+                    .from("arms_billing")
+                    .select("*")
+                    .eq("tenant_id", tenantId)
+                    .neq("status", "Paid");
+
+                const billsToUpdate: any[] = [...(unpaidOrPartialBills || [])];
+
+                // If move_in_date specifically changed, also ensure moveInMonth bill (even if Paid) reflects proration
+                if (moveInChanged && moveInMonth && !billsToUpdate.some((b) => b.billing_month === moveInMonth)) {
                     const { data: moveInBill } = await supabase
                         .from("arms_billing")
                         .select("*")
                         .eq("tenant_id", tenantId)
                         .eq("billing_month", moveInMonth)
                         .maybeSingle();
+                    if (moveInBill) billsToUpdate.push(moveInBill);
+                }
 
-                    if (moveInBill) {
-                        const nominalRent = getTenantMonthlyRentForMonth(newMonthlyRent, updates.notes || oldTenant?.notes, moveInMonth);
-                        const tenantIsVacation = updates.is_on_vacation ?? oldTenant?.is_on_vacation ?? false;
-                        const effRent = getEffectiveRent(nominalRent, moveInMonth, tenantIsVacation);
-                        const proration = calculateMoveInProratedRent(effRent, moveInMonth, newMoveInDate);
-                        const newRentAmt = proration.rentAmount;
-                        const paid = Number(moveInBill.amount_paid || 0);
-                        const cappedPaid = Math.min(paid, newRentAmt);
-                        const newBalance = Math.max(0, Math.round((newRentAmt - cappedPaid) * 100) / 100);
-                        const newStatus = newBalance === 0 ? "Paid" : (cappedPaid > 0 ? "Partial" : "Unpaid");
+                const nowIso = new Date().toISOString();
+                for (const bill of billsToUpdate) {
+                    const nominalRent = getTenantMonthlyRentForMonth(newMonthlyRent, activeNotes, bill.billing_month);
+                    const effRent = getEffectiveRent(nominalRent, bill.billing_month, tenantIsVacation);
+                    const proration = calculateMoveInProratedRent(effRent, bill.billing_month, newMoveInDate);
+                    const newRentAmt = proration.rentAmount;
+                    const paid = Number(bill.amount_paid || 0);
+                    const cappedPaid = Math.min(paid, newRentAmt);
+                    const newBalance = Math.max(0, Math.round((newRentAmt - cappedPaid) * 100) / 100);
+                    const newStatus = newBalance === 0 ? "Paid" : (cappedPaid > 0 ? "Partial" : "Unpaid");
+                    const isExemptPenalty = isExemptFromMoveInPenalty(bill.billing_month, newMoveInDate);
 
-                        let billNotes: string | null = null;
-                        if (proration.isProrated) {
-                            billNotes = `Prorated admission rent (${proration.daysStaying}/${proration.daysInMonth} days from ${newMoveInDate})`;
-                        }
-                        if (tenantIsVacation && isVacationMonth(moveInMonth)) {
-                            billNotes = billNotes ? `${billNotes} | Vacation half-rent (50%)` : "Vacation half-rent (50%)";
-                        }
-
-                        await supabase
-                            .from("arms_billing")
-                            .update({
-                                rent_amount: newRentAmt,
-                                amount_paid: cappedPaid,
-                                balance: newBalance,
-                                status: newStatus,
-                                due_date: isExemptPenalty ? newMoveInDate : `${moveInMonth}-05`,
-                                notes: billNotes,
-                                updated_at: new Date().toISOString()
-                            })
-                            .eq("billing_id", moveInBill.billing_id);
+                    let billNotes: string | null = null;
+                    if (proration.isProrated && newMoveInDate) {
+                        billNotes = `Prorated admission rent (${proration.daysStaying}/${proration.daysInMonth} days from ${newMoveInDate})`;
+                    }
+                    if (tenantIsVacation && isVacationMonth(bill.billing_month)) {
+                        billNotes = billNotes ? `${billNotes} | Vacation half-rent (50%)` : "Vacation half-rent (50%)";
                     }
 
-                    // Recalculate tenant balance safely from arms_billing + penalties + overpayment credit
-                    const { data: allTenantBills } = await supabase
+                    await supabase
                         .from("arms_billing")
-                        .select("rent_amount, balance")
-                        .eq("tenant_id", tenantId);
-                    const { data: allTenantPenalties } = await supabase
-                        .from("arms_penalties")
-                        .select("amount")
-                        .eq("tenant_id", tenantId)
-                        .eq("status", "Active");
+                        .update({
+                            rent_amount: newRentAmt,
+                            amount_paid: cappedPaid,
+                            balance: newBalance,
+                            status: newStatus,
+                            due_date: isExemptPenalty && newMoveInDate ? newMoveInDate : `${bill.billing_month}-05`,
+                            notes: billNotes,
+                            updated_at: nowIso,
+                        })
+                        .eq("billing_id", bill.billing_id);
+                }
+
+                // 2. Recalculate any Active late penalties to match the updated bill rent (10% flat)
+                const { data: updatedBillsList } = await supabase
+                    .from("arms_billing")
+                    .select("billing_id, billing_month, rent_amount, status")
+                    .eq("tenant_id", tenantId);
+                const { data: activePenalties } = await supabase
+                    .from("arms_penalties")
+                    .select("*")
+                    .eq("tenant_id", tenantId)
+                    .eq("status", "Active");
+
+                for (const pen of (activePenalties || [])) {
+                    if (newMoveInDate && isExemptFromMoveInPenalty(pen.billing_month, newMoveInDate)) {
+                        await supabase.from("arms_penalties").delete().eq("penalty_id", pen.penalty_id);
+                        continue;
+                    }
+                    const matchingBill = (updatedBillsList || []).find(
+                        (b: any) => b.billing_id === pen.billing_id || b.billing_month === pen.billing_month
+                    );
+                    const billRent = matchingBill
+                        ? Number(matchingBill.rent_amount) || 0
+                        : getEffectiveRent(
+                            getTenantMonthlyRentForMonth(newMonthlyRent, activeNotes, pen.billing_month),
+                            pen.billing_month,
+                            tenantIsVacation
+                        );
+                    const newPenAmt = Math.round(billRent * 0.10);
+                    if (newPenAmt <= 0) {
+                        await supabase.from("arms_penalties").delete().eq("penalty_id", pen.penalty_id);
+                    } else if (newPenAmt !== Number(pen.amount)) {
+                        await supabase
+                            .from("arms_penalties")
+                            .update({ amount: newPenAmt, updated_at: nowIso })
+                            .eq("penalty_id", pen.penalty_id);
+                    }
+                }
+
+                // 3. Recalculate tenant balance cleanly from arms_billing (plus overpayment credit if 0 debt)
+                const { data: allTenantBills } = await supabase
+                    .from("arms_billing")
+                    .select("rent_amount, balance")
+                    .eq("tenant_id", tenantId);
+                const unpaidDebt = Math.round(
+                    (allTenantBills || []).reduce((s, b) => s + (Number(b.balance) || 0), 0) * 100
+                ) / 100;
+
+                let finalBal = unpaidDebt;
+                if (unpaidDebt === 0) {
                     const { data: allTenantPayments } = await supabase
                         .from("arms_payments")
                         .select("amount")
                         .eq("tenant_id", tenantId);
-
-                    const billsBal = (allTenantBills || []).reduce((s, b) => s + (Number(b.balance) || 0), 0);
-                    const penBal = (allTenantPenalties || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
-                    const outstandingDebt = Math.round((billsBal + penBal) * 100) / 100;
-
-                    let finalBal = outstandingDebt;
-                    if (outstandingDebt === 0) {
-                        // All bills and penalties cleared — check if payments exceed billed rent (advance credit)
-                        const totalPaid = (allTenantPayments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
-                        const totalBilled = (allTenantBills || []).reduce((s, b) => s + (Number(b.rent_amount) || 0), 0);
-                        const credit = Math.max(0, Math.round((totalPaid - totalBilled) * 100) / 100);
-                        finalBal = credit > 0 ? -credit : 0;
-                    }
-
-                    await supabase
-                        .from("arms_tenants")
-                        .update({ balance: finalBal, updated_at: new Date().toISOString() })
-                        .eq("tenant_id", tenantId);
-
-                    return NextResponse.json({ success: true, tenant: { ...updatedTenant, balance: finalBal } });
+                    const { data: paidPens } = await supabase
+                        .from("arms_penalties")
+                        .select("amount")
+                        .eq("tenant_id", tenantId)
+                        .eq("status", "Paid");
+                    const totalPaid = (allTenantPayments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+                    const totalBilled = (allTenantBills || []).reduce((s, b) => s + (Number(b.rent_amount) || 0), 0);
+                    const paidPenTotal = (paidPens || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+                    const credit = Math.max(0, Math.round((totalPaid - totalBilled - paidPenTotal) * 100) / 100);
+                    finalBal = credit > 0 ? -credit : 0;
                 }
+
+                await supabase
+                    .from("arms_tenants")
+                    .update({ balance: finalBal, updated_at: nowIso })
+                    .eq("tenant_id", tenantId);
+
+                return NextResponse.json({ success: true, tenant: { ...updatedTenant, balance: finalBal } });
             }
 
             return NextResponse.json({ success: true, tenant: updatedTenant });

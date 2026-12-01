@@ -196,7 +196,30 @@ export async function GET(req: NextRequest) {
 
             if (penErr) return NextResponse.json({ error: penErr.message }, { status: 500 });
 
+            // Keep Active penalties aligned with 10% of their current bill's rent_amount (in case rent was updated)
             const allPens = tenantPens || [];
+            const activePensRaw = allPens.filter(p => p.status === 'Active');
+            if (activePensRaw.length > 0) {
+                const { data: tenantBills } = await supabaseAdmin
+                    .from('arms_billing')
+                    .select('billing_id, billing_month, rent_amount, status')
+                    .eq('tenant_id', tenantId);
+                for (const pen of activePensRaw) {
+                    const match = (tenantBills || []).find(
+                        (b: any) => b.billing_id === pen.billing_id || b.billing_month === pen.billing_month
+                    );
+                    if (match && Number(match.rent_amount) > 0 && match.status !== 'Paid') {
+                        const expectedAmt = Math.round(Number(match.rent_amount) * 0.10);
+                        if (expectedAmt > 0 && expectedAmt !== Number(pen.amount)) {
+                            pen.amount = expectedAmt;
+                            await supabaseAdmin
+                                .from('arms_penalties')
+                                .update({ amount: expectedAmt, updated_at: new Date().toISOString() })
+                                .eq('penalty_id', pen.penalty_id);
+                        }
+                    }
+                }
+            }
             const activePens = allPens.filter(p => p.status === 'Active');
             const penTotal = activePens.reduce((s, p) => s + Number(p.amount), 0);
             const penDays = activePens.length;
