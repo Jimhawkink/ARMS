@@ -345,11 +345,8 @@ export async function POST(req: NextRequest) {
                         .eq("billing_id", bill.billing_id);
                 }
 
-                // 2. Recalculate any Active late penalties to match the updated bill rent (10% flat)
-                const { data: updatedBillsList } = await supabase
-                    .from("arms_billing")
-                    .select("billing_id, billing_month, rent_amount, status")
-                    .eq("tenant_id", tenantId);
+                // 2. Recalculate any Active late penalties from the tenant's updated effective rent (10% flat)
+                // Respects shared/comrade surcharges in notes, vacation 50%, and move-in proration.
                 const { data: activePenalties } = await supabase
                     .from("arms_penalties")
                     .select("*")
@@ -361,17 +358,10 @@ export async function POST(req: NextRequest) {
                         await supabase.from("arms_penalties").delete().eq("penalty_id", pen.penalty_id);
                         continue;
                     }
-                    const matchingBill = (updatedBillsList || []).find(
-                        (b: any) => b.billing_id === pen.billing_id || b.billing_month === pen.billing_month
-                    );
-                    const billRent = matchingBill
-                        ? Number(matchingBill.rent_amount) || 0
-                        : getEffectiveRent(
-                            getTenantMonthlyRentForMonth(newMonthlyRent, activeNotes, pen.billing_month),
-                            pen.billing_month,
-                            tenantIsVacation
-                        );
-                    const newPenAmt = Math.round(billRent * 0.10);
+                    const nominalRent = getTenantMonthlyRentForMonth(newMonthlyRent, activeNotes, pen.billing_month);
+                    const effRent = getEffectiveRent(nominalRent, pen.billing_month, tenantIsVacation);
+                    const proration = calculateMoveInProratedRent(effRent, pen.billing_month, newMoveInDate);
+                    const newPenAmt = Math.round(proration.rentAmount * 0.10);
                     if (newPenAmt <= 0) {
                         await supabase.from("arms_penalties").delete().eq("penalty_id", pen.penalty_id);
                     } else if (newPenAmt !== Number(pen.amount)) {

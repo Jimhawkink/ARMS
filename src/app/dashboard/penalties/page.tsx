@@ -7,7 +7,7 @@ import {
     FiAlertTriangle, FiCheckCircle, FiXCircle, FiRefreshCw,
     FiSearch, FiMapPin, FiDollarSign, FiCalendar, FiClock,
     FiChevronLeft, FiChevronRight, FiX, FiZap, FiTrendingUp,
-    FiShield, FiDownload, FiPhone, FiExternalLink
+    FiShield, FiDownload, FiPhone, FiExternalLink, FiEdit2
 } from 'react-icons/fi';
 
 /* ─── Helpers ──────────────────────────────────────────────────────────────── */
@@ -61,6 +61,12 @@ export default function PenaltiesPage() {
     const [waiveModalTenant, setWaiveModalTenant] = useState<any>(null);
     const [waiveReason, setWaiveReason] = useState('');
     const [waiving, setWaiving] = useState(false);
+
+    // Edit / Adjust Penalty Modal
+    const [editModalTenant, setEditModalTenant] = useState<any>(null);
+    const [editPenaltyAmount, setEditPenaltyAmount] = useState('');
+    const [editReason, setEditReason] = useState('');
+    const [savingEdit, setSavingEdit] = useState(false);
 
     // Available months (last 12 months)
     const monthOptions = useMemo(() => {
@@ -130,10 +136,24 @@ export default function PenaltiesPage() {
         loadData();
     }, [loadData]);
 
-    /* ─── 3. Manual Recalculate ────────────────────────────────────────────── */
+    /* ─── 3. Manual Recalculate & Sync From Tenant Rent ───────────────────── */
     const handleRecalculate = async () => {
         setSyncing(true);
         try {
+            // 1. Sync any mismatched Active penalties in selected month from each tenant's OWN effective rent
+            // (Preserves shared/comrade rents, vacation discounts, and move-in exemptions!)
+            const syncRes = await fetch('/api/penalties', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'recalculate_from_rent',
+                    month: filterMonth,
+                    locationId: filterLocation ? Number(filterLocation) : undefined
+                })
+            }).then(r => r.json());
+            if (syncRes.error) throw new Error(syncRes.error);
+
+            // 2. Also generate any missing current-month penalties if past 5th grace period
             const res = await fetch('/api/penalties', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -143,12 +163,54 @@ export default function PenaltiesPage() {
             }).then(r => r.json());
 
             if (res.error) throw new Error(res.error);
-            toast.success(`✅ Scanned! 10% flat late penalties verified (applied from 6th).`);
+            const updatedN = syncRes.updatedCount || 0;
+            toast.success(
+                updatedN > 0
+                    ? `Synced ${updatedN} penalty record(s) from tenant rent (${filterMonth})!`
+                    : `All penalties for ${filterMonth} verified in sync with tenant rent.`
+            );
             await loadData();
         } catch (e: any) {
             toast.error(e.message || 'Recalculation error');
         } finally {
             setSyncing(false);
+        }
+    };
+
+    const openEditPenalty = (t: any) => {
+        setEditModalTenant(t);
+        setEditPenaltyAmount(String(t.total_penalty > 0 ? t.total_penalty : (t.expected_tenant_penalty || Math.round((t.monthly_rent || 0) * 0.10))));
+        setEditReason('');
+    };
+
+    const handleEditPenaltySave = async () => {
+        if (!editModalTenant) return;
+        const amt = Math.round(Number(editPenaltyAmount));
+        if (isNaN(amt) || amt < 0) {
+            toast.error('Please enter a valid penalty amount (>= 0)');
+            return;
+        }
+        setSavingEdit(true);
+        try {
+            const res = await fetch('/api/penalties', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'update_amount',
+                    tenantId: editModalTenant.tenant_id,
+                    month: filterMonth,
+                    amount: amt,
+                    reason: editReason.trim() || `Adjusted penalty (${filterMonth})`,
+                })
+            }).then(r => r.json());
+            if (res.error) throw new Error(res.error);
+            toast.success(`Updated penalty for ${editModalTenant.tenant_name} to ${fmt(amt)}`);
+            setEditModalTenant(null);
+            await loadData();
+        } catch (e: any) {
+            toast.error(e.message || 'Failed to update penalty');
+        } finally {
+            setSavingEdit(false);
         }
     };
 
@@ -528,8 +590,15 @@ export default function PenaltiesPage() {
 
                                             {/* Unit / Estate */}
                                             <td className="px-2.5 py-2 text-gray-600 whitespace-nowrap">
-                                                <span className="font-bold text-gray-800">{t.unit_name}</span>
-                                                <span className="text-[10px] text-gray-400 ml-1">· {t.location_name}</span>
+                                                <div className="flex items-center gap-1">
+                                                    <span className="font-bold text-gray-800">{t.unit_name}</span>
+                                                    {t.is_shared && (
+                                                        <span className="px-1.5 py-0.2 rounded-full text-[8px] font-bold bg-violet-100 text-violet-700 border border-violet-200" title="Shared / custom rent differs from base unit rent">
+                                                            Shared/Custom
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <span className="text-[10px] text-gray-400">· {t.location_name}</span>
                                             </td>
 
                                             {/* Base Rent */}
@@ -565,7 +634,17 @@ export default function PenaltiesPage() {
                                             {/* Total Penalty */}
                                             <td className="px-2.5 py-2 font-bold text-red-600 whitespace-nowrap">
                                                 {t.total_penalty > 0 ? (
-                                                    <span>+{fmt(t.total_penalty)}</span>
+                                                    <div className="flex items-center gap-1">
+                                                        <span>+{fmt(t.total_penalty)}</span>
+                                                        {t.is_penalty_mismatched && (
+                                                            <span
+                                                                className="px-1 py-0.2 rounded text-[8px] font-bold bg-amber-100 text-amber-800 border border-amber-300"
+                                                                title={`10% of tenant monthly rent is ${fmt(t.expected_tenant_penalty)}`}
+                                                            >
+                                                                ≠10%
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 ) : (
                                                     <span className="text-gray-300 font-normal">KES 0</span>
                                                 )}
@@ -609,6 +688,13 @@ export default function PenaltiesPage() {
                                                         title="Audit daily dates"
                                                     >
                                                         Details
+                                                    </button>
+                                                    <button
+                                                        onClick={() => openEditPenalty(t)}
+                                                        className="px-1.5 py-0.5 text-[9px] font-bold rounded border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition inline-flex items-center gap-0.5"
+                                                        title="Adjust / recalculate penalty"
+                                                    >
+                                                        <FiEdit2 size={9} /> Edit
                                                     </button>
                                                     {hasPenalty && (
                                                         <button
@@ -775,6 +861,125 @@ export default function PenaltiesPage() {
                                 className="flex-1 py-1.5 text-[11px] font-bold rounded-xl bg-green-600 hover:bg-green-700 text-white transition flex items-center justify-center gap-1"
                             >
                                 Collect Payment <FiExternalLink size={11} />
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ── Modal: Edit / Adjust Penalty (Shared-Room Safe) ───────────── */}
+            {editModalTenant && (
+                <div
+                    className="fixed inset-0 z-50 bg-black/40 backdrop-blur-2xs flex items-center justify-center p-4 text-xs"
+                    onClick={() => setEditModalTenant(null)}
+                >
+                    <div
+                        className="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 border border-gray-200 relative"
+                        onClick={e => e.stopPropagation()}
+                    >
+                        <button
+                            onClick={() => setEditModalTenant(null)}
+                            className="absolute right-3.5 top-3.5 text-gray-400 hover:text-gray-600 p-1"
+                        >
+                            <FiX size={16} />
+                        </button>
+
+                        <div className="flex items-start gap-2.5 mb-3">
+                            <div className="p-2 bg-indigo-100 text-indigo-700 rounded-xl">
+                                <FiEdit2 size={16} />
+                            </div>
+                            <div>
+                                <h3 className="font-bold text-gray-900 text-sm">
+                                    Adjust / Recalculate Penalty
+                                </h3>
+                                <p className="text-[10px] text-gray-500 mt-0.5">
+                                    <strong>{editModalTenant.tenant_name}</strong> · {editModalTenant.unit_name} ({monthLabel(filterMonth)})
+                                </p>
+                            </div>
+                        </div>
+
+                        {/* Rent Context & Quick 10% Presets */}
+                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 mb-3 space-y-2">
+                            <div className="grid grid-cols-2 gap-2 text-[11px]">
+                                <div>
+                                    <span className="text-[9px] font-bold uppercase text-gray-400 block">Tenant Monthly Rent</span>
+                                    <span className="font-bold text-gray-900">{fmt(editModalTenant.tenant_monthly_rent || editModalTenant.monthly_rent)}</span>
+                                </div>
+                                <div>
+                                    <span className="text-[9px] font-bold uppercase text-gray-400 block">Room Base Rent</span>
+                                    <span className="font-bold text-gray-900">
+                                        {editModalTenant.unit_monthly_rent > 0 ? fmt(editModalTenant.unit_monthly_rent) : '—'}
+                                    </span>
+                                </div>
+                            </div>
+
+                            {editModalTenant.is_shared && (
+                                <div className="p-2 rounded-lg bg-violet-50 border border-violet-200 text-[10px] text-violet-900 font-semibold">
+                                    Shared / Custom Room Detected: Tenant rent differs from room base rent. Choose the correct 10% preset or enter a custom amount below.
+                                </div>
+                            )}
+
+                            <div className="flex flex-wrap gap-1.5 pt-1">
+                                <button
+                                    type="button"
+                                    onClick={() => setEditPenaltyAmount(String(editModalTenant.expected_tenant_penalty ?? Math.round((editModalTenant.tenant_monthly_rent || editModalTenant.monthly_rent || 0) * 0.10)))}
+                                    className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition"
+                                >
+                                    10% of Tenant Rent ({fmt(editModalTenant.expected_tenant_penalty ?? Math.round((editModalTenant.tenant_monthly_rent || editModalTenant.monthly_rent || 0) * 0.10))})
+                                </button>
+                                {editModalTenant.unit_monthly_rent > 0 && Math.round(editModalTenant.unit_monthly_rent * 0.10) !== editModalTenant.expected_tenant_penalty && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditPenaltyAmount(String(Math.round(editModalTenant.unit_monthly_rent * 0.10)))}
+                                        className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 transition"
+                                    >
+                                        10% of Room Base ({fmt(Math.round(editModalTenant.unit_monthly_rent * 0.10))})
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="space-y-2.5 mb-4">
+                            <div>
+                                <label className="text-[9px] font-bold uppercase tracking-wider text-gray-500 block mb-1">
+                                    Penalty Amount (KES) *
+                                </label>
+                                <input
+                                    type="number"
+                                    min={0}
+                                    value={editPenaltyAmount}
+                                    onChange={e => setEditPenaltyAmount(e.target.value)}
+                                    className="w-full text-sm font-bold border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                                    placeholder="e.g. 450"
+                                />
+                            </div>
+                            <div>
+                                <label className="text-[9px] font-bold uppercase tracking-wider text-gray-500 block mb-1">
+                                    Reason / Note (Optional)
+                                </label>
+                                <input
+                                    type="text"
+                                    value={editReason}
+                                    onChange={e => setEditReason(e.target.value)}
+                                    placeholder="e.g. Adjusted after rent update / shared room split"
+                                    className="w-full text-xs border border-gray-200 rounded-xl px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-indigo-400"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="flex gap-2">
+                            <button
+                                onClick={() => setEditModalTenant(null)}
+                                className="flex-1 py-2 text-[11px] font-semibold rounded-xl border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 transition"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={handleEditPenaltySave}
+                                disabled={savingEdit}
+                                className="flex-1 py-2 text-[11px] font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white transition disabled:opacity-50"
+                            >
+                                {savingEdit ? 'Saving…' : 'Save Penalty'}
                             </button>
                         </div>
                     </div>

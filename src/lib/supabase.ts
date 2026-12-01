@@ -1110,22 +1110,17 @@ export async function updateTenant(id: number, updates: any) {
                 await supabase.from('arms_penalties').delete().eq('tenant_id', id).eq('billing_month', moveInDateActual.slice(0, 7));
             }
 
-            // Recalculate Active penalties to reflect updated bill rents (10% flat)
-            const { data: refreshedBills } = await supabase
-                .from('arms_billing')
-                .select('billing_id, billing_month, rent_amount')
-                .eq('tenant_id', id);
+            // Recalculate Active penalties to reflect updated tenant effective rent (10% flat, preserving comrades/vacation)
             const { data: activePens } = await supabase
                 .from('arms_penalties')
                 .select('penalty_id, billing_id, billing_month, amount')
                 .eq('tenant_id', id)
                 .eq('status', 'Active');
             for (const pen of (activePens || [])) {
-                const match = (refreshedBills || []).find(
-                    (b: any) => b.billing_id === pen.billing_id || b.billing_month === pen.billing_month
-                );
-                const billRent = match ? Number(match.rent_amount) || 0 : currentRent;
-                const newPenAmt = Math.round(billRent * 0.10);
+                const nominalRent = getTenantMonthlyRentForMonth(currentRent, activeNotes, pen.billing_month);
+                const effectiveRent = getEffectiveRent(nominalRent, pen.billing_month, isOnVacation);
+                const proration = calculateMoveInProratedRent(effectiveRent, pen.billing_month, moveInDateActual);
+                const newPenAmt = Math.round(proration.rentAmount * 0.10);
                 if (newPenAmt > 0 && newPenAmt !== Number(pen.amount)) {
                     await supabase.from('arms_penalties')
                         .update({ amount: newPenAmt, updated_at: new Date().toISOString() })

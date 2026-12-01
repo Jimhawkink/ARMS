@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin, isExemptFromMoveInPenalty } from '@/lib/supabase';
+import {
+    supabaseAdmin,
+    isExemptFromMoveInPenalty,
+    getTenantMonthlyRentForMonth,
+    getEffectiveRent,
+    calculateMoveInProratedRent,
+} from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
 
@@ -348,7 +354,7 @@ export async function GET(req: NextRequest) {
                 const chunk = tenantIds.slice(i, i + 200);
                 const { data: tData } = await supabaseAdmin
                     .from('arms_tenants')
-                    .select('tenant_id, tenant_name, phone, monthly_rent, balance, status, location_id, unit_id, arms_units(unit_id, unit_name, arms_locations(location_id, location_name))')
+                    .select('tenant_id, tenant_name, phone, monthly_rent, balance, status, location_id, unit_id, notes, is_on_vacation, move_in_date, arms_units(unit_id, unit_name, monthly_rent, arms_locations(location_id, location_name))')
                     .in('tenant_id', chunk);
                 (tData || []).forEach(t => { tenantMap[t.tenant_id] = t; });
             }
@@ -389,6 +395,19 @@ export async function GET(req: NextRequest) {
             const rentBalance = Number(b.balance) || 0;
             const rentAmount = Number(b.rent_amount) || Number(t.monthly_rent) || 0;
             const rentPaid = Number(b.amount_paid) || 0;
+            const tenantMonthlyRent = Number(t.monthly_rent) || 0;
+            const unitMonthlyRent = Number(t.arms_units?.monthly_rent) || 0;
+
+            const nominalTenantRent = getTenantMonthlyRentForMonth(tenantMonthlyRent, t.notes, month);
+            const effTenantRent = getEffectiveRent(nominalTenantRent, month, Boolean(t.is_on_vacation));
+            const proration = calculateMoveInProratedRent(effTenantRent, month, t.move_in_date);
+            const isExemptMoveIn = isExemptFromMoveInPenalty(month, t.move_in_date);
+            const expectedTenantPenalty = isExemptMoveIn ? 0 : Math.round(proration.rentAmount * 0.10);
+            const isShared = Boolean(
+                (t.notes && t.notes.includes('[COMRADES:')) ||
+                (unitMonthlyRent > 0 && tenantMonthlyRent > 0 && tenantMonthlyRent !== unitMonthlyRent)
+            );
+            const isPenaltyMismatched = activePens.length > 0 && activePenaltyAmt !== expectedTenantPenalty;
 
             const totalDue = rentBalance + activePenaltyAmt;
             const overallArrears = (Number(t.balance) || rentBalance) + activePenaltyAmt;
@@ -409,6 +428,11 @@ export async function GET(req: NextRequest) {
                     location_name: t.arms_units?.arms_locations?.location_name || 'General',
                     location_id: t.location_id || b.location_id,
                     monthly_rent: rentAmount,
+                    tenant_monthly_rent: tenantMonthlyRent,
+                    unit_monthly_rent: unitMonthlyRent,
+                    expected_tenant_penalty: expectedTenantPenalty,
+                    is_shared: isShared,
+                    is_penalty_mismatched: isPenaltyMismatched,
                     rent_paid: rentPaid,
                     rent_balance: rentBalance,
                     billing_status: b.status,
@@ -548,6 +572,139 @@ export async function PATCH(req: NextRequest) {
 
             if (error) return NextResponse.json({ error: error.message }, { status: 500 });
             return NextResponse.json({ ok: true, count: data?.length || 0 });
+        }
+
+        // Update exact penalty amount for a tenant/month (supports custom & shared room amounts)
+        if (action === 'update_amount') {
+            const tid = Number(tenantId);
+            const targetMonth = month || localMonthStr(new Date());
+            const newAmount = Math.round(Number(body.amount));
+            if (!tid || isNaN(newAmount) || newAmount < 0) {
+                return NextResponse.json({ error: 'Valid tenantId and amount >= 0 required' }, { status: 400 });
+            }
+
+            const { data: activePens, error: fErr } = await supabaseAdmin
+                .from('arms_penalties')
+                .select('penalty_id')
+                .eq('tenant_id', tid)
+                .eq('billing_month', targetMonth)
+                .eq('status', 'Active')
+                .order('penalty_id', { ascending: true });
+            if (fErr) return NextResponse.json({ error: fErr.message }, { status: 500 });
+
+            if (newAmount === 0) {
+                const { error } = await supabaseAdmin
+                    .from('arms_penalties')
+                    .delete()
+                    .eq('tenant_id', tid)
+                    .eq('billing_month', targetMonth)
+                    .eq('status', 'Active');
+                if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+                return NextResponse.json({ ok: true, amount: 0 });
+            }
+
+            if (activePens && activePens.length > 0) {
+                const keepId = penaltyId ? Number(penaltyId) : activePens[0].penalty_id;
+                const { error } = await supabaseAdmin
+                    .from('arms_penalties')
+                    .update({
+                        amount: newAmount,
+                        reason: reason || `Adjusted late fee (${targetMonth})`,
+                        updated_at: now,
+                    })
+                    .eq('penalty_id', keepId);
+                if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+                // If there were duplicate active rows for the same month, remove extras so total equals newAmount
+                const extraIds = activePens.filter(p => p.penalty_id !== keepId).map(p => p.penalty_id);
+                if (extraIds.length > 0) {
+                    await supabaseAdmin.from('arms_penalties').delete().in('penalty_id', extraIds);
+                }
+            } else {
+                const { data: bill } = await supabaseAdmin
+                    .from('arms_billing')
+                    .select('billing_id')
+                    .eq('tenant_id', tid)
+                    .eq('billing_month', targetMonth)
+                    .maybeSingle();
+
+                const { error } = await supabaseAdmin
+                    .from('arms_penalties')
+                    .insert([{
+                        tenant_id: tid,
+                        billing_id: bill?.billing_id || null,
+                        billing_month: targetMonth,
+                        penalty_date: `${targetMonth}-06`,
+                        amount: newAmount,
+                        status: 'Active',
+                        reason: reason || `Manual penalty adjustment (${targetMonth})`,
+                    }]);
+                if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+            }
+
+            return NextResponse.json({ ok: true, amount: newAmount });
+        }
+
+        // Recalculate existing Active penalties from each tenant's OWN effective monthly rent
+        // (Preserves shared/comrade agreements in tenant.monthly_rent / notes, vacation 50%, move-in proration & exemption)
+        if (action === 'recalculate_from_rent') {
+            const targetMonth = month || localMonthStr(new Date());
+            const targetLocId = body.locationId ? Number(body.locationId) : undefined;
+            const targetTenantId = tenantId ? Number(tenantId) : undefined;
+
+            let q = supabaseAdmin
+                .from('arms_penalties')
+                .select('penalty_id, tenant_id, billing_id, billing_month, amount')
+                .eq('billing_month', targetMonth)
+                .eq('status', 'Active');
+            if (targetTenantId) q = q.eq('tenant_id', targetTenantId);
+
+            const { data: activePens, error: pErr } = await q;
+            if (pErr) return NextResponse.json({ error: pErr.message }, { status: 500 });
+            if (!activePens || activePens.length === 0) {
+                return NextResponse.json({ ok: true, updatedCount: 0 });
+            }
+
+            const tIds = Array.from(new Set(activePens.map(p => p.tenant_id)));
+            const tMap = new Map<number, any>();
+            for (let i = 0; i < tIds.length; i += 200) {
+                const { data: tRows } = await supabaseAdmin
+                    .from('arms_tenants')
+                    .select('tenant_id, location_id, monthly_rent, notes, is_on_vacation, move_in_date')
+                    .in('tenant_id', tIds.slice(i, i + 200));
+                (tRows || []).forEach(t => tMap.set(t.tenant_id, t));
+            }
+
+            let updatedCount = 0;
+            for (const pen of activePens) {
+                const t = tMap.get(pen.tenant_id);
+                if (!t) continue;
+                if (targetLocId && Number(t.location_id) !== targetLocId) continue;
+
+                if (isExemptFromMoveInPenalty(targetMonth, t.move_in_date)) {
+                    await supabaseAdmin.from('arms_penalties').delete().eq('penalty_id', pen.penalty_id);
+                    updatedCount++;
+                    continue;
+                }
+
+                const nominalRent = getTenantMonthlyRentForMonth(Number(t.monthly_rent) || 0, t.notes, targetMonth);
+                const effRent = getEffectiveRent(nominalRent, targetMonth, Boolean(t.is_on_vacation));
+                const proration = calculateMoveInProratedRent(effRent, targetMonth, t.move_in_date);
+                const expectedPen = Math.round(proration.rentAmount * 0.10);
+
+                if (expectedPen <= 0) {
+                    await supabaseAdmin.from('arms_penalties').delete().eq('penalty_id', pen.penalty_id);
+                    updatedCount++;
+                } else if (expectedPen !== Number(pen.amount)) {
+                    await supabaseAdmin
+                        .from('arms_penalties')
+                        .update({ amount: expectedPen, updated_at: now })
+                        .eq('penalty_id', pen.penalty_id);
+                    updatedCount++;
+                }
+            }
+
+            return NextResponse.json({ ok: true, updatedCount });
         }
 
         return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
