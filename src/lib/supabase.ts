@@ -1162,22 +1162,26 @@ export async function getMoveInPayment(tenantId: number): Promise<{ payment_id: 
 // Also handles move-in date changes: removes bills before new move-in, creates missing bills,
 // then re-runs full FIFO allocation across all payments.
 export async function updateMoveInPayment(tenantId: number, newAmount: number, locationId: number): Promise<void> {
+    if (typeof window !== 'undefined') {
+        await callPaymentManageApi({ action: 'update_move_in_payment', tenantId, newAmount, locationId });
+        return;
+    }
     const existing = await getMoveInPayment(tenantId);
 
     if (existing) {
         if (newAmount <= 0) {
             // Remove the payment record entirely — reverse its effect
-            await supabase.from('arms_payments').delete().eq('payment_id', existing.payment_id);
+            await supabaseAdmin.from('arms_payments').delete().eq('payment_id', existing.payment_id);
         } else {
             // Update the amount on the record
-            await supabase.from('arms_payments').update({
+            await supabaseAdmin.from('arms_payments').update({
                 amount: newAmount,
                 notes: 'Move-in payment (updated)',
             }).eq('payment_id', existing.payment_id);
         }
     } else if (newAmount > 0) {
         // No prior move-in payment — create one now
-        await supabase.from('arms_payments').insert([{
+        await supabaseAdmin.from('arms_payments').insert([{
             tenant_id: tenantId,
             location_id: locationId,
             amount: newAmount,
@@ -1912,43 +1916,7 @@ export async function recordPayment(payment: {
     };
 }
 
-// ==================== DELETE PAYMENT ====================
-export async function deletePayment(paymentId: number) {
-    const { data: payment, error } = await supabase.from('arms_payments').select('*').eq('payment_id', paymentId).single();
-    if (error || !payment) throw new Error('Payment not found');
-
-    const { data: bills } = await supabase
-        .from('arms_billing').select('*')
-        .eq('tenant_id', payment.tenant_id)
-        .order('billing_date', { ascending: false });
-
-    let amountToReverse = payment.amount;
-    const paidBills = (bills || []).filter(b => (b.amount_paid || 0) > 0);
-    for (const bill of paidBills) {
-        if (amountToReverse <= 0) break;
-        const reverseAmount = Math.min(amountToReverse, bill.amount_paid || 0);
-        const newAmountPaid = Math.max(0, (bill.amount_paid || 0) - reverseAmount);
-        const newBalance = bill.rent_amount - newAmountPaid;
-        const newStatus = newBalance <= 0 ? 'Paid' : newAmountPaid > 0 ? 'Partial' : 'Unpaid';
-        await supabase.from('arms_billing').update({
-            amount_paid: newAmountPaid,
-            balance: Math.max(0, newBalance),
-            status: newStatus,
-            updated_at: new Date().toISOString()
-        }).eq('billing_id', bill.billing_id);
-        amountToReverse -= reverseAmount;
-    }
-
-    const { data: tenant } = await supabase.from('arms_tenants').select('balance').eq('tenant_id', payment.tenant_id).single();
-    if (tenant) {
-        await supabase.from('arms_tenants').update({
-            balance: (tenant.balance || 0) + payment.amount,
-            updated_at: new Date().toISOString()
-        }).eq('tenant_id', payment.tenant_id);
-    }
-
-    const { error: delErr } = await supabase.from('arms_payments').delete().eq('payment_id', paymentId);
-    if (delErr) throw delErr;
+function invalidatePaymentCaches() {
     invalidateCache('payments');
     invalidateCache('unpaid');
     invalidateCache('stats');
@@ -1957,12 +1925,99 @@ export async function deletePayment(paymentId: number) {
     invalidateCache('tenants');
 }
 
+async function callPaymentManageApi(payload: Record<string, any>) {
+    const res = await fetch('/api/payments/manage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(json.error || 'Payment operation failed');
+    }
+    invalidatePaymentCaches();
+    return json;
+}
+
+// ==================== DELETE PAYMENT ====================
+export async function deletePayment(paymentId: number) {
+    if (typeof window !== 'undefined') {
+        await callPaymentManageApi({ action: 'delete', paymentId });
+        return;
+    }
+    const { data: payment, error } = await supabaseAdmin.from('arms_payments').select('*').eq('payment_id', paymentId).single();
+    if (error || !payment) throw new Error('Payment not found');
+
+    const { error: delErr } = await supabaseAdmin.from('arms_payments').delete().eq('payment_id', paymentId);
+    if (delErr) throw delErr;
+
+    const { data: bills } = await supabaseAdmin
+        .from('arms_billing').select('*')
+        .eq('tenant_id', payment.tenant_id)
+        .order('billing_date', { ascending: true });
+    const { data: remainingPayments } = await supabaseAdmin
+        .from('arms_payments').select('amount, payment_date')
+        .eq('tenant_id', payment.tenant_id)
+        .order('payment_date', { ascending: true });
+
+    const states = (bills || []).map((b: any) => ({
+        billing_id: b.billing_id,
+        rent_amount: Number(b.rent_amount) || 0,
+        amount_paid: 0,
+        balance: Math.max(0, Number(b.rent_amount) || 0),
+        status: (Number(b.rent_amount) || 0) <= 0 ? 'Paid' : 'Unpaid',
+    }));
+
+    let totalPaid = 0;
+    for (const pmt of (remainingPayments || [])) {
+        let rem = Math.round((Number(pmt.amount) || 0) * 100) / 100;
+        if (rem <= 0) continue;
+        totalPaid = Math.round((totalPaid + rem) * 100) / 100;
+        for (const b of states) {
+            if (rem <= 0) break;
+            if (b.balance <= 0) continue;
+            const alloc = Math.min(rem, b.balance);
+            b.amount_paid = Math.round((b.amount_paid + alloc) * 100) / 100;
+            b.balance = Math.max(0, Math.round((b.rent_amount - b.amount_paid) * 100) / 100);
+            b.status = b.balance <= 0 ? 'Paid' : b.amount_paid > 0 ? 'Partial' : 'Unpaid';
+            rem = Math.round((rem - alloc) * 100) / 100;
+        }
+    }
+
+    const nowIso = new Date().toISOString();
+    await Promise.all(states.map(b =>
+        supabaseAdmin.from('arms_billing').update({
+            amount_paid: b.amount_paid,
+            balance: b.balance,
+            status: b.status,
+            updated_at: nowIso,
+        }).eq('billing_id', b.billing_id)
+    ));
+
+    const unpaidDebt = Math.round(states.reduce((s, b) => s + b.balance, 0) * 100) / 100;
+    let newBal = unpaidDebt;
+    if (unpaidDebt === 0) {
+        const totalBilled = Math.round(states.reduce((s, b) => s + b.rent_amount, 0) * 100) / 100;
+        const credit = Math.max(0, Math.round((totalPaid - totalBilled) * 100) / 100);
+        newBal = credit > 0 ? -credit : 0;
+    }
+    await supabaseAdmin.from('arms_tenants').update({
+        balance: newBal,
+        updated_at: nowIso,
+    }).eq('tenant_id', payment.tenant_id);
+
+    invalidatePaymentCaches();
+}
+
 // ==================== UPDATE PAYMENT (notes only — legacy) ====================
 export async function updatePaymentNotes(paymentId: number, updates: { reference_no?: string; notes?: string }) {
-    const { data, error } = await supabase.from('arms_payments').update(updates).eq('payment_id', paymentId).select().single();
+    if (typeof window !== 'undefined') {
+        const res = await callPaymentManageApi({ action: 'update_notes', paymentId, updates });
+        return res.payment;
+    }
+    const { data, error } = await supabaseAdmin.from('arms_payments').update(updates).eq('payment_id', paymentId).select().single();
     if (error) throw error;
-    invalidateCache('payments');
-    invalidateCache('stats');
+    invalidatePaymentCaches();
     return data;
 }
 
@@ -1983,8 +2038,13 @@ export async function updatePaymentFull(
     const newAmount = Math.round(updates.amount * 100) / 100;
     if (newAmount <= 0) throw new Error('Amount must be greater than zero');
 
+    if (typeof window !== 'undefined') {
+        const res = await callPaymentManageApi({ action: 'update_full', paymentId, updates });
+        return res.payment;
+    }
+
     // ── 1. Load the existing payment record ──────────────────────────────────
-    const { data: oldPayment, error: loadErr } = await supabase
+    const { data: oldPayment, error: loadErr } = await supabaseAdmin
         .from('arms_payments').select('*').eq('payment_id', paymentId).single();
     if (loadErr || !oldPayment) throw new Error('Payment not found');
 
@@ -2265,17 +2325,19 @@ export async function getKcbBuniPayments(limit: number = 1000) {
 
 export async function markPaymentVerified(paymentId: number, verifiedBy: string = 'Manager') {
     try {
-        const { data: p } = await supabase.from('arms_payments').select('notes').eq('payment_id', paymentId).single();
+        if (typeof window !== 'undefined') {
+            return await callPaymentManageApi({ action: 'mark_verified', paymentId, verifiedBy });
+        }
+        const { data: p } = await supabaseAdmin.from('arms_payments').select('notes').eq('payment_id', paymentId).single();
         const existingNotes = p?.notes || '';
         if (existingNotes.includes('[VerifiedBy:') || existingNotes.includes('[Verified:true]')) {
             return { success: true, notes: existingNotes };
         }
         const tag = ` [VerifiedBy:${verifiedBy}] [VerifiedAt:${new Date().toISOString()}]`;
         const updatedNotes = (existingNotes + tag).trim();
-        const { data, error } = await supabase.from('arms_payments').update({ notes: updatedNotes }).eq('payment_id', paymentId).select().single();
+        const { data, error } = await supabaseAdmin.from('arms_payments').update({ notes: updatedNotes }).eq('payment_id', paymentId).select().single();
         if (error) throw error;
-        invalidateCache('payments');
-        invalidateCache('stats');
+        invalidatePaymentCaches();
         return { success: true, data };
     } catch (err: any) {
         console.error('markPaymentVerified error:', err.message);
