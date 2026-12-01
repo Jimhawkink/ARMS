@@ -1,0 +1,13 @@
+# Dependencies & local build artifacts
+node_modules
+.next
+out
+.vercel
+.env.local
+.env*.local
+*.tsbuildinfo
+
+# Mobile / Capacitor native projects & APK binaries (hosted via GitHub Releases CDN)
+android
+arms-mobile
+public/*.apk
