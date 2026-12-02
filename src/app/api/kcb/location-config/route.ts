@@ -36,34 +36,58 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: "No active units found for this location" }, { status: 404 });
         }
 
-        // Build upsert rows for every unit in this location
+        const unitIds = units.map((u: any) => u.unit_id);
         const now = new Date().toISOString();
-        const rows = units.map((u: any) => {
-            const row: any = {
-                unit_id:     u.unit_id,
-                environment: environment || "production",
-                active:      true,
-                updated_at:  now,
-                // NOTE: is_configured is a GENERATED column — never set it explicitly
-            };
-            // Only include credential fields if non-empty (empty = "don't overwrite existing value")
-            if (account_number?.trim())   row.account_number  = account_number.trim();
-            if (consumer_key?.trim())     row.consumer_key    = consumer_key.trim();
-            if (consumer_secret?.trim())  row.consumer_secret = consumer_secret.trim();
-            return row;
-        });
 
-        const { error: upsertErr } = await supabase
+        // Check which units already have a KCB config row (avoids ON CONFLICT when unit_id lacks UNIQUE index)
+        const { data: existingRows, error: exErr } = await supabase
             .from("arms_unit_kcb_config")
-            .upsert(rows, { onConflict: "unit_id" });
+            .select("unit_id")
+            .in("unit_id", unitIds);
 
-        if (upsertErr) return NextResponse.json({ error: upsertErr.message }, { status: 500 });
+        if (exErr) return NextResponse.json({ error: exErr.message }, { status: 500 });
 
-        console.log(`✅ KCB config applied to ${rows.length} units in location ${location_id}`);
+        const existingSet = new Set((existingRows || []).map((r: any) => r.unit_id));
+        const existingUnitIds = unitIds.filter((id: number) => existingSet.has(id));
+        const missingUnitIds = unitIds.filter((id: number) => !existingSet.has(id));
+
+        const sharedFields: Record<string, any> = {
+            account_number: account_number.trim(),
+            environment:    environment || "production",
+            active:         true,
+            updated_at:     now,
+            // NOTE: is_configured is a GENERATED column — never set it explicitly
+        };
+        // Only overwrite credential fields if non-empty (empty = "don't overwrite existing value")
+        if (consumer_key?.trim())    sharedFields.consumer_key    = consumer_key.trim();
+        if (consumer_secret?.trim()) sharedFields.consumer_secret = consumer_secret.trim();
+
+        // 1. Update existing unit configs in one query
+        if (existingUnitIds.length > 0) {
+            const { error: updErr } = await supabase
+                .from("arms_unit_kcb_config")
+                .update(sharedFields)
+                .in("unit_id", existingUnitIds);
+            if (updErr) return NextResponse.json({ error: updErr.message }, { status: 500 });
+        }
+
+        // 2. Insert missing unit configs in one batch
+        if (missingUnitIds.length > 0) {
+            const insertRows = missingUnitIds.map((uid: number) => ({
+                unit_id: uid,
+                ...sharedFields,
+            }));
+            const { error: insErr } = await supabase
+                .from("arms_unit_kcb_config")
+                .insert(insertRows);
+            if (insErr) return NextResponse.json({ error: insErr.message }, { status: 500 });
+        }
+
+        console.log(`✅ KCB config applied to ${unitIds.length} units in location ${location_id} (updated=${existingUnitIds.length}, inserted=${missingUnitIds.length})`);
 
         return NextResponse.json({
             success:  true,
-            updated:  rows.length,
+            updated:  unitIds.length,
             location_id,
         });
     } catch (err: any) {
