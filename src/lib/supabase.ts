@@ -324,6 +324,55 @@ export async function deleteUnit(id: number) {
     invalidateCache('stats');
 }
 
+/**
+ * Copies active KCB Buni credentials from configured sibling units in the same location
+ * onto a newly created unit so new rooms never stay Partial or fall back to stale defaults.
+ */
+export async function inheritLocationKcbConfigForUnit(unitId: number, locationId: number): Promise<void> {
+    if (!unitId || !locationId) return;
+    try {
+        const { data: siblingUnits } = await supabaseAdmin
+            .from('arms_units')
+            .select('unit_id')
+            .eq('location_id', locationId)
+            .eq('active', true)
+            .neq('unit_id', unitId);
+        const siblingIds = (siblingUnits || []).map((u: any) => u.unit_id);
+        if (siblingIds.length === 0) return;
+
+        const { data: siblingCfg } = await supabaseAdmin
+            .from('arms_unit_kcb_config')
+            .select('account_number, consumer_key, consumer_secret, environment')
+            .in('unit_id', siblingIds)
+            .eq('active', true)
+            .not('account_number', 'is', null)
+            .not('consumer_key', 'is', null)
+            .not('consumer_secret', 'is', null)
+            .limit(1)
+            .maybeSingle();
+
+        if (!siblingCfg?.account_number || !siblingCfg?.consumer_key || !siblingCfg?.consumer_secret) return;
+
+        const baseRow = {
+            unit_id: unitId,
+            account_number: siblingCfg.account_number,
+            consumer_key: siblingCfg.consumer_key,
+            consumer_secret: siblingCfg.consumer_secret,
+            environment: siblingCfg.environment || 'production',
+            active: true,
+            updated_at: new Date().toISOString(),
+        };
+        const { error: insErr } = await supabaseAdmin
+            .from('arms_unit_kcb_config')
+            .insert([{ ...baseRow, is_configured: true }]);
+        if (insErr && insErr.code === '428C9') {
+            await supabaseAdmin.from('arms_unit_kcb_config').insert([baseRow]);
+        }
+    } catch {
+        // non-fatal
+    }
+}
+
 // ==================== VACATION MONTHS (Kenyan University) ====================
 const VACATION_MONTHS = ['05', '06', '07', '08']; // May, Jun, Jul, Aug
 

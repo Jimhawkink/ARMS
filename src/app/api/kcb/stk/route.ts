@@ -77,12 +77,15 @@ async function resolveKcbCredentials(tenantId: number): Promise<{
             .eq("active", true)
             .maybeSingle();
 
-        if (!cfgErr && config && config.is_configured) {
+        const hasDbCreds = Boolean(
+            !cfgErr && config && config.consumer_key?.trim() && config.consumer_secret?.trim() && config.account_number?.trim()
+        );
+        if (hasDbCreds && config) {
             console.log(`[KCB STK] Using DB config for unit ${tenant.unit_id}`);
             return {
                 consumerKey:    config.consumer_key.trim(),
                 consumerSecret: config.consumer_secret.trim(),
-                accountNumber:  config.account_number?.trim() || "",
+                accountNumber:  config.account_number.trim(),
                 environment:    config.environment || "production",
                 unitId:         tenant.unit_id,
             };

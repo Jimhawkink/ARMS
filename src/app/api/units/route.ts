@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
+import { supabaseAdmin, inheritLocationKcbConfigForUnit } from '@/lib/supabase';
 
 // GET /api/units — list units (optionally filter by location_id)
 export async function GET(req: NextRequest) {
@@ -38,6 +38,9 @@ export async function POST(req: NextRequest) {
             .single();
 
         if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+        if (data?.unit_id && location_id) {
+            await inheritLocationKcbConfigForUnit(Number(data.unit_id), Number(location_id));
+        }
         return NextResponse.json(data, { status: 201 });
     } catch (e: any) {
         return NextResponse.json({ error: e.message || 'Failed to add unit' }, { status: 500 });

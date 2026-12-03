@@ -39,10 +39,10 @@ export async function POST(request: NextRequest) {
         const unitIds = units.map((u: any) => u.unit_id);
         const now = new Date().toISOString();
 
-        // Check which units already have a KCB config row (avoids ON CONFLICT when unit_id lacks UNIQUE index)
+        // Check existing rows in this location so blank key/secret fields inherit sibling credentials cleanly
         const { data: existingRows, error: exErr } = await supabase
             .from("arms_unit_kcb_config")
-            .select("unit_id")
+            .select("unit_id, account_number, consumer_key, consumer_secret")
             .in("unit_id", unitIds);
 
         if (exErr) return NextResponse.json({ error: exErr.message }, { status: 500 });
@@ -51,35 +51,52 @@ export async function POST(request: NextRequest) {
         const existingUnitIds = unitIds.filter((id: number) => existingSet.has(id));
         const missingUnitIds = unitIds.filter((id: number) => !existingSet.has(id));
 
+        const siblingWithCreds = (existingRows || []).find(
+            (r: any) => r.consumer_key?.trim() && r.consumer_secret?.trim()
+        );
+
+        const resolvedConsumerKey = consumer_key?.trim() || siblingWithCreds?.consumer_key?.trim() || "";
+        const resolvedConsumerSecret = consumer_secret?.trim() || siblingWithCreds?.consumer_secret?.trim() || "";
+        const hasFullCreds = Boolean(account_number?.trim() && resolvedConsumerKey && resolvedConsumerSecret);
+
         const sharedFields: Record<string, any> = {
             account_number: account_number.trim(),
             environment:    environment || "production",
             active:         true,
+            is_configured:  hasFullCreds,
             updated_at:     now,
-            // NOTE: is_configured is a GENERATED column — never set it explicitly
         };
-        // Only overwrite credential fields if non-empty (empty = "don't overwrite existing value")
-        if (consumer_key?.trim())    sharedFields.consumer_key    = consumer_key.trim();
-        if (consumer_secret?.trim()) sharedFields.consumer_secret = consumer_secret.trim();
+        if (resolvedConsumerKey)    sharedFields.consumer_key    = resolvedConsumerKey;
+        if (resolvedConsumerSecret) sharedFields.consumer_secret = resolvedConsumerSecret;
+
+        // Helper retries omitting is_configured only if DB schema defines it as GENERATED ALWAYS
+        const writeWithFallback = async (op: (payload: Record<string, any>) => any) => {
+            const res = await op(sharedFields);
+            if (res.error && res.error.code === "428C9") {
+                const { is_configured: _ic, ...withoutGenerated } = sharedFields;
+                return await op(withoutGenerated);
+            }
+            return res;
+        };
 
         // 1. Update existing unit configs in one query
         if (existingUnitIds.length > 0) {
-            const { error: updErr } = await supabase
-                .from("arms_unit_kcb_config")
-                .update(sharedFields)
-                .in("unit_id", existingUnitIds);
+            const { error: updErr } = await writeWithFallback((payload) =>
+                supabase
+                    .from("arms_unit_kcb_config")
+                    .update(payload)
+                    .in("unit_id", existingUnitIds)
+            );
             if (updErr) return NextResponse.json({ error: updErr.message }, { status: 500 });
         }
 
         // 2. Insert missing unit configs in one batch
         if (missingUnitIds.length > 0) {
-            const insertRows = missingUnitIds.map((uid: number) => ({
-                unit_id: uid,
-                ...sharedFields,
-            }));
-            const { error: insErr } = await supabase
-                .from("arms_unit_kcb_config")
-                .insert(insertRows);
+            const { error: insErr } = await writeWithFallback((payload) =>
+                supabase
+                    .from("arms_unit_kcb_config")
+                    .insert(missingUnitIds.map((uid: number) => ({ unit_id: uid, ...payload })))
+            );
             if (insErr) return NextResponse.json({ error: insErr.message }, { status: 500 });
         }
 
@@ -185,7 +202,11 @@ export async function GET() {
             const lid = c.arms_units?.location_id;
             if (!lid) return;
             if (!cfgByLocation[lid]) cfgByLocation[lid] = c;
-            if (c.is_configured) configuredCount[lid] = (configuredCount[lid] || 0) + 1;
+            const unitReady = Boolean(
+                c.is_configured ||
+                (c.account_number?.trim() && c.consumer_key?.trim() && c.consumer_secret?.trim())
+            );
+            if (unitReady) configuredCount[lid] = (configuredCount[lid] || 0) + 1;
         });
 
         const result = (locations || []).map((loc: any) => ({

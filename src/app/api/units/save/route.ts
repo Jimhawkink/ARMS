@@ -4,7 +4,7 @@
 // Powered by supabaseAdmin (service_role)
 // ═══════════════════════════════════════════════════════════════
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin as supabase } from "@/lib/supabase";
+import { supabaseAdmin as supabase, inheritLocationKcbConfigForUnit } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +17,9 @@ export async function POST(req: NextRequest) {
             const { unit } = body;
             const { data, error } = await supabase.from("arms_units").insert([unit]).select().single();
             if (error) throw error;
+            if (data?.unit_id && (unit?.location_id || data?.location_id)) {
+                await inheritLocationKcbConfigForUnit(Number(data.unit_id), Number(unit?.location_id || data.location_id));
+            }
             return NextResponse.json({ success: true, unit: data });
         }
 
