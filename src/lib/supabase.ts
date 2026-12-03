@@ -1631,13 +1631,29 @@ export async function generateMonthlyBills(month: string, locationId?: number): 
             if (insertErr) { errors.push(`${tenant.tenant_name}: ${insertErr.message}`); continue; }
             if (inserted) allBills.push(...inserted);
 
-            const { data: freshTenant } = await supabase
-                .from('arms_tenants').select('balance').eq('tenant_id', tenant.tenant_id).single();
-            const newBalance = Math.round(((freshTenant?.balance || 0) + balanceIncrease) * 100) / 100;
-            await supabase.from('arms_tenants').update({
-                balance: newBalance,
-                updated_at: new Date().toISOString(),
-            }).eq('tenant_id', tenant.tenant_id);
+            // Re-run server FIFO replay if tenant had existing payments/credits so unallocated payments
+            // and negative credits are applied automatically to newly generated bills
+            let replayed = false;
+            if (typeof window !== 'undefined') {
+                try {
+                    const replayRes = await fetch('/api/admin/replay-fifo', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ tenantId: tenant.tenant_id }),
+                    });
+                    if (replayRes.ok) replayed = true;
+                } catch { /* fallback below */ }
+            }
+
+            if (!replayed) {
+                const { data: freshTenant } = await supabase
+                    .from('arms_tenants').select('balance').eq('tenant_id', tenant.tenant_id).single();
+                const newBalance = Math.round(((freshTenant?.balance || 0) + balanceIncrease) * 100) / 100;
+                await supabase.from('arms_tenants').update({
+                    balance: newBalance,
+                    updated_at: new Date().toISOString(),
+                }).eq('tenant_id', tenant.tenant_id);
+            }
 
         } catch (err: any) {
             errors.push(`${tenant.tenant_name}: ${err.message}`);

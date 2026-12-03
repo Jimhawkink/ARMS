@@ -28,6 +28,7 @@ interface SearchableTenantSelectorProps {
     placeholder?: string;
     disabled?: boolean;
     penaltiesMap?: Record<number, { penalty_days: number; total_penalty: number; total_debt?: number }>;
+    selectedBalanceOverride?: number;
 }
 
 /**
@@ -85,6 +86,7 @@ export default function SearchableTenantSelector({
     placeholder = 'Search tenant by name or phone…',
     disabled = false,
     penaltiesMap,
+    selectedBalanceOverride,
 }: SearchableTenantSelectorProps) {
     const [query, setQuery] = useState('');
     const [open, setOpen] = useState(false);
@@ -187,11 +189,14 @@ export default function SearchableTenantSelector({
                         <span className="text-[11px] text-gray-400 truncate hidden sm:block">
                             {selectedTenant.arms_units?.unit_name || '—'} · {selectedTenant.arms_locations?.location_name || '—'}
                         </span>
-                        {selectedTenant.balance > 0 && (
-                            <span className="flex-shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700">
-                                <FiAlertTriangle size={9} /> {fmt(selectedTenant.balance)}
-                            </span>
-                        )}
+                        {(() => {
+                            const chipBalance = selectedBalanceOverride !== undefined ? selectedBalanceOverride : selectedTenant.balance;
+                            return chipBalance > 0 ? (
+                                <span className="flex-shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700">
+                                    <FiAlertTriangle size={9} /> {fmt(chipBalance)}
+                                </span>
+                            ) : null;
+                        })()}
                         {selectedTenant.is_on_vacation && (
                             <span className="flex-shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-lg bg-amber-100 text-amber-700">🏖️ Vacation</span>
                         )}

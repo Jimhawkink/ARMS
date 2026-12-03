@@ -55,6 +55,7 @@ async function replayTenantPaymentsFifo(
     let editedCurrentRentPaid = 0;
     let editedCreditAmount = 0;
     let totalPaid = 0;
+    const paymentPatches: Array<{ payment_id: number; patch: Record<string, any> }> = [];
 
     for (const pmt of (allPayments || [])) {
         const isEdited = editedPaymentId !== undefined && pmt.payment_id === editedPaymentId;
@@ -67,12 +68,14 @@ async function replayTenantPaymentsFifo(
         let remaining = replayAmount;
         let arrP = 0;
         let currP = 0;
+        let firstAllocBillingId: number | null = null;
 
         for (const bill of billStates) {
             if (remaining <= 0) break;
             if (bill.balance <= 0) continue;
 
             const allocAmount = Math.min(remaining, bill.balance);
+            if (firstAllocBillingId === null) firstAllocBillingId = bill.billing_id;
             bill.amount_paid = Math.round((bill.amount_paid + allocAmount) * 100) / 100;
             bill.balance = Math.max(0, Math.round((bill.rent_amount - bill.amount_paid) * 100) / 100);
             bill.status = bill.balance <= 0 ? "Paid" : bill.amount_paid > 0 ? "Partial" : "Unpaid";
@@ -88,12 +91,24 @@ async function replayTenantPaymentsFifo(
             editedArrearsPaid = arrP;
             editedCurrentRentPaid = currP;
             editedCreditAmount = Math.round(remaining * 100) / 100;
+        } else {
+            const patch: Record<string, any> = {};
+            if (firstAllocBillingId !== null) {
+                patch.billing_id = firstAllocBillingId;
+            }
+            // Strip stale [Credit:...] once the payment has been completely consumed by bills
+            if (remaining <= 0 && pmt.notes && /\[Credit:[^\]]+\]/.test(pmt.notes)) {
+                patch.notes = pmt.notes.replace(/\[Credit:[^\]]+\]/g, "").trim();
+            }
+            if (Object.keys(patch).length > 0) {
+                paymentPatches.push({ payment_id: pmt.payment_id, patch });
+            }
         }
     }
 
     const nowIso = new Date().toISOString();
-    await Promise.all(
-        billStates.map((b) =>
+    await Promise.all([
+        ...billStates.map((b) =>
             supabase
                 .from("arms_billing")
                 .update({
@@ -103,8 +118,14 @@ async function replayTenantPaymentsFifo(
                     updated_at: nowIso,
                 })
                 .eq("billing_id", b.billing_id)
-        )
-    );
+        ),
+        ...paymentPatches.map((p) =>
+            supabase
+                .from("arms_payments")
+                .update(p.patch)
+                .eq("payment_id", p.payment_id)
+        ),
+    ]);
 
     if (restorePenaltiesIfUnpaid) {
         const unpaidBillingIds = billStates.filter((b) => b.balance > 0).map((b) => b.billing_id);

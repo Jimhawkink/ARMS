@@ -447,6 +447,7 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                             selectedTenantId={selectedTenantId}
                             onSelect={handleTenantSelect}
                             placeholder="Search tenant by name or phone…"
+                            selectedBalanceOverride={tenantArrearData ? totalTenantDebt : undefined}
                         />
 
                         {/* Selected Tenant Quick Folio Strip */}
