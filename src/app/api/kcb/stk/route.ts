@@ -127,6 +127,9 @@ async function getKCBToken(consumerKey: string, consumerSecret: string, tokenUrl
     });
     if (!res.ok) {
         const err = await res.text();
+        if (err.trimStart().startsWith("<") || res.status >= 502) {
+            throw new Error(`KCB Buni gateway timed out or is temporarily unavailable (HTTP ${res.status}). Please try again in a few minutes.`);
+        }
         throw new Error(`KCB OAuth error ${res.status}: ${err}`);
     }
     const data = await res.json();
@@ -275,28 +278,33 @@ export async function POST(req: NextRequest) {
 
         const statusCode   = result?.header?.statusCode;
         const rawDesc      = result?.header?.statusDescription || result?.message || "Unknown KCB error";
-        const isSuccess    = httpStatus === 200 && (statusCode === "0" || statusCode === 0);
-        const kcbCheckoutId = result?.response?.CheckoutRequestID || invoiceNumber;
+        const isSuccess    = httpStatus === 200 && (statusCode === "0" || statusCode === 0) && Boolean(result?.response?.CheckoutRequestID);
+        const kcbCheckoutId = result?.response?.CheckoutRequestID || `${invoiceNumber}-${Date.now()}`;
 
-        // ── Log to Supabase ──
-        const insertPayload: any = {
-            checkout_request_id: kcbCheckoutId,
-            merchant_request_id: result?.response?.MerchantRequestID || invoiceNumber,
-            tenant_id:      Number(tenantId),
-            amount:         Number(amount),
-            phone:          normalizedPhone,
-            status:         "Pending",
-            invoice_number: invoiceNumber,
-        };
-        const { error: insertErr } = await supabase.from("arms_kcb_stk_requests").insert([insertPayload]);
-        if (insertErr) console.error("[KCB ARMS] DB log error:", insertErr.message, "payload:", JSON.stringify(insertPayload));
-        else console.log("[KCB ARMS] STK record saved. checkoutId:", kcbCheckoutId);
+        // ── Only log to arms_kcb_stk_requests when KCB actually accepted & returned a CheckoutRequestID ──
+        if (isSuccess) {
+            const insertPayload: any = {
+                checkout_request_id: kcbCheckoutId,
+                merchant_request_id: result?.response?.MerchantRequestID || kcbCheckoutId,
+                tenant_id:      Number(tenantId),
+                amount:         Number(amount),
+                phone:          normalizedPhone,
+                status:         "Pending",
+                invoice_number: invoiceNumber,
+            };
+            const { error: insertErr } = await supabase.from("arms_kcb_stk_requests").insert([insertPayload]);
+            if (insertErr) console.error("[KCB ARMS] DB log error:", insertErr.message, "payload:", JSON.stringify(insertPayload));
+            else console.log("[KCB ARMS] STK record saved. checkoutId:", kcbCheckoutId);
+        }
 
         // ── Friendly errors ──
         let friendlyMsg = rawDesc;
         if (rawDesc.toLowerCase().includes("busy"))      friendlyMsg = "KCB system is busy. Please wait 30 seconds and try again.";
         if (rawDesc.toLowerCase().includes("duplicate")) friendlyMsg = "Duplicate request. Please wait 60 seconds before retrying.";
         if (rawDesc.toLowerCase().includes("invalid"))   friendlyMsg = "Invalid request. Check your phone number and amount.";
+        if (rawDesc.toLowerCase().includes("authentication failure")) {
+            friendlyMsg = "KCB Buni gateway returned 'STK Authentication failure' (upstream KCB/M-Pesa gateway issue). Please retry shortly or verify KCB portal status.";
+        }
 
         console.log(`[KCB ARMS] statusCode:${statusCode} | http:${httpStatus} | kcbId:${kcbCheckoutId} | desc:${rawDesc}`);
 
@@ -309,7 +317,7 @@ export async function POST(req: NextRequest) {
             });
         }
 
-        return NextResponse.json({ error: friendlyMsg, code: statusCode, raw: result }, { status: 400 });
+        return NextResponse.json({ error: friendlyMsg, code: statusCode, raw: result }, { status: httpStatus >= 500 ? 502 : 400 });
 
     } catch (err: any) {
         console.error("[KCB STK ARMS] Error:", err.message);
