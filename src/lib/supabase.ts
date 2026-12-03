@@ -434,8 +434,8 @@ export async function getTenantPrepaymentSummary(
     try {
         const now = new Date();
         const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-        // Future cutoff: strictly greater than currentMonth or '2026-11'
-        const cutoff = currentMonth >= '2026-11' ? '2026-11' : currentMonth;
+        // Strictly future months (> currentMonth) count as Advance Rent Prepayment
+        const cutoff = currentMonth;
 
         // 1. Fetch advance bills in arms_billing (strictly future months)
         const { data: advanceBills } = await supabase
