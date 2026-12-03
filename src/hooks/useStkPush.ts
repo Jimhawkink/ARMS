@@ -267,7 +267,13 @@ export function useStkPush({ onReceiptReceived }: UseStkPushOptions): UseStkPush
                 startPolling(kcbData.checkoutRequestId);
                 return;
             }
-        } catch { /* fallback to standard M-Pesa STK */ }
+            // Only fall back to legacy M-Pesa Daraja STK if KCB is genuinely not configured for this unit
+            if (!kcbData.kcbNotConfigured) {
+                setStatus('failed');
+                setError(kcbData.error || 'KCB Buni STK Push failed');
+                return;
+            }
+        } catch { /* fallback to standard M-Pesa STK on network failure */ }
 
         isKcbRef.current = false;
         const res = await fetch('/api/mpesa/stk-push', {

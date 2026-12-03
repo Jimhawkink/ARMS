@@ -58,13 +58,6 @@ async function resolveKcbCredentials(tenantId: number): Promise<{
 
     if (tenantErr || !tenant?.unit_id) {
         console.warn(`⚠️ KCB STK: tenant ${tenantId} not found or has no unit`);
-        // If tenant lookup fails, try env var fallback
-        const ck = process.env.KCB_CONSUMER_KEY;
-        const cs = process.env.KCB_CONSUMER_SECRET;
-        if (ck && cs) {
-            console.log("[KCB STK] Using env var fallback (no tenant unit)");
-            return { consumerKey: ck, consumerSecret: cs, accountNumber: process.env.KCB_ACCOUNT_NUMBER || "", environment: "production", unitId: 0 };
-        }
         return null;
     }
 
@@ -94,21 +87,7 @@ async function resolveKcbCredentials(tenantId: number): Promise<{
         console.warn("[KCB STK] DB config read failed (table may not exist yet):", e.message);
     }
 
-    // 3. Fallback to env vars (works before DB is set up / SQL is run)
-    const ck = process.env.KCB_CONSUMER_KEY;
-    const cs = process.env.KCB_CONSUMER_SECRET;
-    if (ck && cs) {
-        console.log(`[KCB STK] Env var fallback for unit ${tenant.unit_id} (DB not configured)`);
-        return {
-            consumerKey:    ck,
-            consumerSecret: cs,
-            accountNumber:  process.env.KCB_ACCOUNT_NUMBER || "",
-            environment:    "production",
-            unitId:         tenant.unit_id,
-        };
-    }
-
-    console.warn(`⚠️ KCB STK: no config in DB and no env vars set for unit ${tenant.unit_id}`);
+    console.warn(`⚠️ KCB STK: no config in DB for unit ${tenant.unit_id}`);
     return null;
 }
 

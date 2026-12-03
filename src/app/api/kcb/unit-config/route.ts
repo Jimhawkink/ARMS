@@ -9,12 +9,9 @@ export const dynamic = "force-dynamic";
    Called by mobile APK before showing the KCB Buni pay button.
 
    Strategy:
-   1. Try DB (arms_unit_kcb_config) — works when supabaseAdmin has
-      the service role key (bypasses RLS).
-   2. Fallback to env vars (KCB_CONSUMER_KEY / KCB_ACCOUNT_NUMBER)
-      — works when SUPABASE_SERVICE_ROLE_KEY is not set on Vercel
-      and RLS blocks the anon client. If KCB STK push works, these
-      env vars are set on Vercel.
+   Reads per-unit configuration strictly from DB (arms_unit_kcb_config)
+   using supabaseAdmin (bypasses RLS). No global env var fallback so
+   multiple tills never get mixed up.
 ───────────────────────────────────────────────────────────── */
 export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
@@ -58,21 +55,7 @@ export async function GET(request: NextRequest) {
             });
         }
 
-        // 3. Fallback: DB returned null (RLS blocked anon key on Vercel).
-        //    Check env vars — if KCB STK push works, these are set on Vercel.
-        const envAccountNumber = process.env.KCB_ACCOUNT_NUMBER?.trim();
-        const envConsumerKey   = process.env.KCB_CONSUMER_KEY?.trim();
-
-        if (envAccountNumber && envConsumerKey) {
-            return NextResponse.json({
-                kcbConfigured:  true,
-                environment:    "production",
-                account_number: envAccountNumber,
-                source:         "env",
-            });
-        }
-
-        // 4. Truly not configured
+        // 3. Truly not configured in Settings DB
         return NextResponse.json({
             kcbConfigured: false,
             message:       "KCB not configured for this unit",
