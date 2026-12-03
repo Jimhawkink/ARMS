@@ -1673,11 +1673,11 @@ export async function getAccumulatedArrearsForTenant(tenantId: number) {
     const currentMonth = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}`;
 
     const { data: tenant, error: tenantErr } = await supabase
-        .from('arms_tenants').select('monthly_rent, move_in_date, created_at, balance, is_on_vacation, notes').eq('tenant_id', tenantId).single();
+        .from('arms_tenants').select('monthly_rent, move_in_date, billing_start_month, created_at, balance, is_on_vacation, notes').eq('tenant_id', tenantId).single();
     if (tenantErr || !tenant) throw tenantErr || new Error('Tenant not found');
 
     const monthlyRent = Math.round((tenant.monthly_rent || 0) * 100) / 100;
-    const rawMoveIn = tenant.move_in_date || tenant.created_at?.slice(0, 10);
+    const rawMoveIn = (tenant as any).billing_start_month || tenant.move_in_date || tenant.created_at?.slice(0, 10);
     const earliestMonth = rawMoveIn ? rawMoveIn.slice(0, 7) : currentMonth;
     const tenantOnVacation = tenant.is_on_vacation || false;
 
@@ -1736,16 +1736,35 @@ export async function getAccumulatedArrearsForTenant(tenantId: number) {
         if (sm > 12) { sm = 1; sy++; }
     }
 
-    // ── Adjust for unallocated payments (billing_id IS NULL) ──
-    // These are MPesa payments not linked to any billing record (e.g. payments on unbilled months
-    // before billing record was created). Subtract them from bills oldest-first (FIFO).
-    const { data: unallocPayments } = await supabase
+    // ── Adjust for unallocated payments (billing_id IS NULL) & unapplied advance credits ──
+    const { data: tenantPmts } = await supabase
         .from('arms_payments')
-        .select('amount')
-        .eq('tenant_id', tenantId)
-        .is('billing_id', null);
+        .select('amount, billing_id, notes')
+        .eq('tenant_id', tenantId);
 
-    let unalloc = Math.round((unallocPayments || []).reduce((s, p) => s + (p.amount || 0), 0) * 100) / 100;
+    const unallocNullSum = (tenantPmts || [])
+        .filter((p: any) => p.billing_id === null)
+        .reduce((sum: number, p: any) => {
+            const penMatch = p.notes?.match(/\[PenaltyCleared:(\d+(?:\.\d+)?)\]/i);
+            const pen = penMatch ? parseFloat(penMatch[1]) : 0;
+            return sum + Math.max(0, (p.amount || 0) - pen);
+        }, 0);
+
+    const linkedCreditTagSum = (tenantPmts || [])
+        .filter((p: any) => p.billing_id !== null)
+        .reduce((sum: number, p: any) => {
+            const crMatch = p.notes?.match(/\[Credit:(\d+(?:\.\d+)?)\]/i);
+            return sum + (crMatch ? parseFloat(crMatch[1]) : 0);
+        }, 0);
+
+    const hasUnpaidRealBills = (allBills || []).some(b => (b.balance || 0) > 0);
+    const dbNegCredit = !hasUnpaidRealBills && (tenant.balance || 0) < 0
+        ? Math.abs(tenant.balance)
+        : 0;
+
+    let unalloc = Math.round((!hasUnpaidRealBills && dbNegCredit > 0
+        ? Math.max(dbNegCredit, unallocNullSum)
+        : unallocNullSum + linkedCreditTagSum) * 100) / 100;
 
     if (unalloc > 0) {
         for (const b of resultBills) {
