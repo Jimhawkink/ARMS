@@ -264,14 +264,37 @@ export async function getTrueTotalBalance(tenantId: number): Promise<{ total: nu
         const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
         const effectiveRent = getEffectiveRent(monthlyRent, currentMonth, isOnVacation);
 
-        // Subtract unallocated payments (billing_id IS NULL) — these are MPesa
-        // payments not linked to any billing record (e.g. payments on unbilled months)
-        const { data: unallocated } = await supabase
-            .from('arms_payments')
-            .select('amount')
-            .eq('tenant_id', tenantId)
-            .is('billing_id', null);
-        const unallocSum = (unallocated || []).reduce((s: number, p: any) => s + (p.amount || 0), 0);
+        // Subtract unapplied credits / unallocated payments FIFO so DB arrears, advance prepayments,
+        // and virtual current-month rent never drift apart (mirrors Web getAccumulatedArrearsForTenant)
+        const [{ data: tenantBalRow }, { data: allPmts }] = await Promise.all([
+            supabase.from('arms_tenants').select('balance').eq('tenant_id', tenantId).single(),
+            supabase.from('arms_payments').select('amount, billing_id, notes').eq('tenant_id', tenantId),
+        ]);
+
+        const unallocNullSum = (allPmts || [])
+            .filter((p: any) => p.billing_id === null)
+            .reduce((sum: number, p: any) => {
+                const penMatch = p.notes?.match(/\[PenaltyCleared:(\d+(?:\.\d+)?)\]/i);
+                const pen = penMatch ? parseFloat(penMatch[1]) : 0;
+                return sum + Math.max(0, (p.amount || 0) - pen);
+            }, 0);
+
+        const linkedCreditTagSum = (allPmts || [])
+            .filter((p: any) => p.billing_id !== null)
+            .reduce((sum: number, p: any) => {
+                const crMatch = p.notes?.match(/\[Credit:(\d+(?:\.\d+)?)\]/i);
+                return sum + (crMatch ? parseFloat(crMatch[1]) : 0);
+            }, 0);
+
+        const hasUnpaidRealBills = unpaid.some(b => !b._virtual && (b.balance || 0) > 0);
+        const dbNegCredit = !hasUnpaidRealBills && (tenantBalRow?.balance || 0) < 0
+            ? Math.abs(tenantBalRow!.balance)
+            : 0;
+
+        const unallocSum = !hasUnpaidRealBills && dbNegCredit > 0
+            ? Math.max(dbNegCredit, unallocNullSum)
+            : unallocNullSum + linkedCreditTagSum;
+
         total = Math.max(0, Math.round((total - unallocSum) * 100) / 100);
 
         return { total, effectiveRent };
