@@ -589,29 +589,135 @@ export async function refreshTenantBalance(tenantId: number): Promise<number> {
     }
 }
 // ============================================================
-// GET LATEST PAYMENT — Fetch most recent completed payment for tenant
-// Used to recover M-Pesa receipt + amount after STK timeout
+// GET LATEST PAYMENT / INITIAL SNAPSHOT & CHECKOUT VERIFICATION
+// Never treat a previous transaction from an earlier payment as
+// confirmation for a new STK push attempt!
 // ============================================================
 
-export async function getLatestPayment(tenantId: number): Promise<{
+export interface LatestPaymentRecord {
+    payment_id: number;
     mpesa_receipt: string;
     amount: number;
     payment_date: string;
-} | null> {
+    created_at: string;
+    reference_no: string | null;
+}
+
+export async function getLatestPayment(tenantId: number): Promise<LatestPaymentRecord | null> {
     try {
         const { data, error } = await supabase
             .from('arms_payments')
-            .select('mpesa_receipt, amount, payment_date')
+            .select('payment_id, mpesa_receipt, amount, payment_date, created_at, reference_no')
             .eq('tenant_id', tenantId)
-            .order('payment_date', { ascending: false })
+            .order('payment_id', { ascending: false })
             .limit(1)
-            .single();
+            .maybeSingle();
         if (error || !data) return null;
         return {
+            payment_id: data.payment_id,
             mpesa_receipt: data.mpesa_receipt || 'MPesa',
             amount: data.amount || 0,
             payment_date: data.payment_date || '',
+            created_at: data.created_at || '',
+            reference_no: data.reference_no || null,
         };
+    } catch {
+        return null;
+    }
+}
+
+export async function getInitialLastPaymentSnapshot(tenantId: number): Promise<{
+    ok: boolean;
+    paymentId: number;
+    receipt: string | null;
+    createdAt: string | null;
+}> {
+    try {
+        const { data, error } = await supabase
+            .from('arms_payments')
+            .select('payment_id, mpesa_receipt, created_at')
+            .eq('tenant_id', tenantId)
+            .order('payment_id', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+        if (error) {
+            return { ok: false, paymentId: 0, receipt: null, createdAt: null };
+        }
+        return {
+            ok: true,
+            paymentId: data?.payment_id || 0,
+            receipt: data?.mpesa_receipt || null,
+            createdAt: data?.created_at || null,
+        };
+    } catch {
+        return { ok: false, paymentId: 0, receipt: null, createdAt: null };
+    }
+}
+
+export async function findConfirmedPaymentForCheckout(params: {
+    tenantId: number;
+    checkoutRequestId: string;
+    initialPaymentId?: number;
+    snapshotOk?: boolean;
+}): Promise<LatestPaymentRecord | null> {
+    const cleanCheckoutId = (params.checkoutRequestId || '').trim();
+    if (!cleanCheckoutId) return null;
+
+    try {
+        // 1. Exact checkoutRequestId match stored in reference_no by KCB / M-Pesa webhook or confirm route
+        let refQuery = supabase
+            .from('arms_payments')
+            .select('payment_id, mpesa_receipt, amount, payment_date, created_at, reference_no')
+            .eq('tenant_id', params.tenantId)
+            .eq('reference_no', cleanCheckoutId)
+            .order('payment_id', { ascending: false })
+            .limit(1);
+
+        if (params.snapshotOk && typeof params.initialPaymentId === 'number' && params.initialPaymentId > 0) {
+            refQuery = refQuery.gt('payment_id', params.initialPaymentId);
+        }
+
+        const { data: exactRef, error: refErr } = await refQuery.maybeSingle();
+        if (!refErr && exactRef && (exactRef.amount || 0) > 0) {
+            return {
+                payment_id: exactRef.payment_id,
+                mpesa_receipt: exactRef.mpesa_receipt || 'CONFIRMED',
+                amount: exactRef.amount || 0,
+                payment_date: exactRef.payment_date || '',
+                created_at: exactRef.created_at || '',
+                reference_no: exactRef.reference_no || null,
+            };
+        }
+
+        // 2. Fallback match on checkoutRequestId embedded in notes (strictly after initialPaymentId if snapshot succeeded)
+        const safeToken = cleanCheckoutId.replace(/[^a-zA-Z0-9_-]/g, '');
+        if (safeToken) {
+            let notesQuery = supabase
+                .from('arms_payments')
+                .select('payment_id, mpesa_receipt, amount, payment_date, created_at, reference_no')
+                .eq('tenant_id', params.tenantId)
+                .ilike('notes', `%${safeToken}%`)
+                .order('payment_id', { ascending: false })
+                .limit(1);
+
+            if (params.snapshotOk && typeof params.initialPaymentId === 'number' && params.initialPaymentId > 0) {
+                notesQuery = notesQuery.gt('payment_id', params.initialPaymentId);
+            }
+
+            const { data: noteMatch, error: noteErr } = await notesQuery.maybeSingle();
+            if (!noteErr && noteMatch && (noteMatch.amount || 0) > 0) {
+                return {
+                    payment_id: noteMatch.payment_id,
+                    mpesa_receipt: noteMatch.mpesa_receipt || 'CONFIRMED',
+                    amount: noteMatch.amount || 0,
+                    payment_date: noteMatch.payment_date || '',
+                    created_at: noteMatch.created_at || '',
+                    reference_no: noteMatch.reference_no || null,
+                };
+            }
+        }
+
+        return null;
     } catch {
         return null;
     }
@@ -730,8 +836,12 @@ export function pollSTKResult(params: {
             clearTimeout(t);
             if (!res.ok) return false;
             const data = await res.json();
-            if (data?.status === 'Completed') {
+            if (data?.status === 'Completed' && markDone()) {
                 params.onConfirmed(data.mpesaReceipt || 'MPesa', data.amountPaid || 0);
+                return true;
+            }
+            if ((data?.status === 'Failed' || data?.status === 'Cancelled') && markDone()) {
+                params.onFailed(data.resultDesc || 'Payment was cancelled');
                 return true;
             }
         } catch (_) { /* ignore */ }
@@ -828,7 +938,8 @@ export function pollSTKResult(params: {
             }
         } catch (_) { /* ignore polling errors, keep trying */ }
 
-        if (pollCount >= 10) { // 20s max polling (2s × 10)
+        const maxPolls = Math.max(10, Math.ceil((params.timeoutMs || 60000) / 2000));
+        if (pollCount >= maxPolls) {
             clearInterval(pollInterval);
         }
     }, 2000);
@@ -1387,7 +1498,7 @@ export function pollKCBResult(params: {
             const data = await res.json();
             handleData(data);
         } catch { /* keep polling on network error */ }
-    }, 5000);
+    }, 3000);
 
     const timer = setTimeout(async () => {
         clearInterval(pollInterval);

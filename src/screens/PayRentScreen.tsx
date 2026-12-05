@@ -25,7 +25,8 @@ import {
     initiateKCBPush,
     pollKCBResult,
     refreshTenantBalance,
-    getLatestPayment,
+    getInitialLastPaymentSnapshot,
+    findConfirmedPaymentForCheckout,
     getTenantActivePenalties,
     TenantPenaltyInfo,
 } from '../lib/supabase';
@@ -85,13 +86,59 @@ export default function PayRentScreen({ session, onBack, onPaymentComplete }: Pr
     const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const checkoutRef = useRef<string | null>(null);
     const paymentDoneRef = useRef(false);
+    const initialSnapshotRef = useRef<{
+        ok: boolean;
+        paymentId: number;
+        receipt: string | null;
+        createdAt: string | null;
+    }>({ ok: false, paymentId: 0, receipt: null, createdAt: null });
+
+    const abortActivePolling = () => {
+        if (cleanupRef.current) {
+            cleanupRef.current();
+            cleanupRef.current = null;
+        }
+        if (timerRef.current) {
+            clearInterval(timerRef.current);
+            timerRef.current = null;
+        }
+    };
+
+    const finalizePaymentSuccess = async (receiptCode: string, settledAmount: number) => {
+        if (paymentDoneRef.current) {
+            setStep('success');
+            return;
+        }
+        paymentDoneRef.current = true;
+        abortActivePolling();
+        setStatusMsg('Payment Confirmed!');
+        const [newBal, newPen] = await Promise.all([
+            refreshTenantBalance(session.tenant_id),
+            getTenantActivePenalties(session.tenant_id),
+        ]);
+        setBalance(newBal);
+        setPenaltyInfo(newPen);
+        await updateSessionBalance(newBal);
+        setReceipt(receiptCode || 'CONFIRMED');
+        setPaidAmount(settledAmount);
+        setStep('success');
+        setProcessing(false);
+        setManualChecking(false);
+    };
+
+    const finalizePaymentFailure = (reason: string) => {
+        abortActivePolling();
+        setError(reason);
+        setStep('failed');
+        setProcessing(false);
+        setManualChecking(false);
+    };
 
     useEffect(() => {
         loadBalance();
         checkPaymentMethods();
         return () => {
-            if (cleanupRef.current) cleanupRef.current();
-            if (timerRef.current) clearInterval(timerRef.current);
+            abortActivePolling();
         };
     }, []);
 
@@ -152,11 +199,13 @@ export default function PayRentScreen({ session, onBack, onPaymentComplete }: Pr
     };
 
     const handlePayNow = async () => {
+        abortActivePolling();
+        checkoutRef.current = null;
+        paymentDoneRef.current = false;
         setError('');
         setProcessing(true);
         setStep('processing');
         setStatusMsg('Initializing payment prompt...');
-        paymentDoneRef.current = false;
 
         const phone = mode === 'self' ? session.phone : payerPhone;
         const normalized = normalizePhone(phone);
@@ -168,8 +217,11 @@ export default function PayRentScreen({ session, onBack, onPaymentComplete }: Pr
         }
         const amtVal = Math.round(parseFloat(amount));
 
+        // Capture tenant's initial last payment ID BEFORE triggering STK push
+        // so timeouts / manual checks never treat an older payment as this push's confirmation
+        initialSnapshotRef.current = await getInitialLastPaymentSnapshot(session.tenant_id);
+
         setCheckingSeconds(0);
-        if (timerRef.current) clearInterval(timerRef.current);
         timerRef.current = setInterval(() => {
             setCheckingSeconds(s => s + 1);
         }, 1000);
@@ -194,57 +246,35 @@ export default function PayRentScreen({ session, onBack, onPaymentComplete }: Pr
 
                 cleanupRef.current = pollKCBResult({
                     checkoutRequestId: initRes.checkoutRequestId,
-                    timeoutMs: 25000,
+                    tenantId: session.tenant_id,
+                    timeoutMs: 90000,
                     onConfirmed: async (receiptCode, confirmedAmount) => {
-                        if (timerRef.current) clearInterval(timerRef.current);
-                        paymentDoneRef.current = true;
-                        setStatusMsg('Payment Confirmed!');
-                        const [newBal, newPen] = await Promise.all([
-                            refreshTenantBalance(session.tenant_id),
-                            getTenantActivePenalties(session.tenant_id),
-                        ]);
-                        setBalance(newBal);
-                        setPenaltyInfo(newPen);
-                        await updateSessionBalance(newBal);
-                        setReceipt(receiptCode || 'KCB-STK');
-                        setPaidAmount(confirmedAmount || amtVal);
-                        setStep('success');
-                        setProcessing(false);
+                        await finalizePaymentSuccess(receiptCode || 'KCB-STK', confirmedAmount || amtVal);
                     },
                     onFailed: (reason) => {
-                        if (timerRef.current) clearInterval(timerRef.current);
-                        setError(reason || 'Payment was cancelled or failed.');
-                        setStep('failed');
-                        setProcessing(false);
+                        finalizePaymentFailure(reason || 'Payment was cancelled or failed. Money was NOT deducted.');
                     },
                     onTimeout: async () => {
-                        if (timerRef.current) clearInterval(timerRef.current);
                         try {
-                            const [latestPay, newBal] = await Promise.all([
-                                getLatestPayment(session.tenant_id),
-                                refreshTenantBalance(session.tenant_id),
-                            ]);
-                            if (latestPay && latestPay.amount > 0) {
-                                setBalance(newBal);
-                                await updateSessionBalance(newBal);
-                                setReceipt(latestPay.mpesa_receipt || 'KCB-CONFIRMED');
-                                setPaidAmount(latestPay.amount);
-                                setStep('success');
-                                setProcessing(false);
+                            const verifiedPay = await findConfirmedPaymentForCheckout({
+                                tenantId: session.tenant_id,
+                                checkoutRequestId: initRes.checkoutRequestId!,
+                                initialPaymentId: initialSnapshotRef.current.paymentId,
+                                snapshotOk: initialSnapshotRef.current.ok,
+                            });
+                            if (verifiedPay) {
+                                await finalizePaymentSuccess(verifiedPay.mpesa_receipt || 'KCB-CONFIRMED', verifiedPay.amount);
                                 return;
                             }
                         } catch { /* ignore */ }
 
-                        setError('Payment confirmation is taking slightly longer. If deducted from your account, tap "Check Status".');
-                        setStep('failed');
-                        setProcessing(false);
+                        finalizePaymentFailure(
+                            'No payment confirmation received yet. If you have not entered your PIN or cancelled, no money was deducted. If already deducted, tap "Check If Payment Went Through".'
+                        );
                     },
                 });
             } catch (err: any) {
-                if (timerRef.current) clearInterval(timerRef.current);
-                setError(err.message || 'KCB push failed. Please try again.');
-                setStep('failed');
-                setProcessing(false);
+                finalizePaymentFailure(err.message || 'KCB push failed. Please try again.');
             }
             return;
         }
@@ -269,67 +299,49 @@ export default function PayRentScreen({ session, onBack, onPaymentComplete }: Pr
 
             cleanupRef.current = pollSTKResult({
                 checkoutRequestId: initRes.checkoutRequestId,
-                timeoutMs: 25000,
+                timeoutMs: 90000,
                 onConfirmed: async (mpesaReceipt, confirmedAmount) => {
-                    if (timerRef.current) clearInterval(timerRef.current);
-                    paymentDoneRef.current = true;
-                    setStatusMsg('Payment Confirmed!');
-                    const [newBal, newPen] = await Promise.all([
-                        refreshTenantBalance(session.tenant_id),
-                        getTenantActivePenalties(session.tenant_id),
-                    ]);
-                    setBalance(newBal);
-                    setPenaltyInfo(newPen);
-                    await updateSessionBalance(newBal);
-                    setReceipt(mpesaReceipt);
-                    setPaidAmount(confirmedAmount || amtVal);
-                    setStep('success');
-                    setProcessing(false);
+                    await finalizePaymentSuccess(mpesaReceipt || 'MPesa', confirmedAmount || amtVal);
                 },
                 onFailed: (reason) => {
-                    if (timerRef.current) clearInterval(timerRef.current);
-                    setError(reason || 'Payment cancelled or rejected.');
-                    setStep('failed');
-                    setProcessing(false);
+                    finalizePaymentFailure(reason || 'Payment cancelled or rejected. Money was NOT deducted.');
                 },
                 onTimeout: async () => {
-                    if (timerRef.current) clearInterval(timerRef.current);
                     try {
-                        const [latestPay, newBal] = await Promise.all([
-                            getLatestPayment(session.tenant_id),
-                            refreshTenantBalance(session.tenant_id),
-                        ]);
-                        if (latestPay && latestPay.amount > 0) {
-                            setBalance(newBal);
-                            await updateSessionBalance(newBal);
-                            setReceipt(latestPay.mpesa_receipt);
-                            setPaidAmount(latestPay.amount);
-                            setStep('success');
-                            setProcessing(false);
+                        const verifiedPay = await findConfirmedPaymentForCheckout({
+                            tenantId: session.tenant_id,
+                            checkoutRequestId: initRes.checkoutRequestId!,
+                            initialPaymentId: initialSnapshotRef.current.paymentId,
+                            snapshotOk: initialSnapshotRef.current.ok,
+                        });
+                        if (verifiedPay) {
+                            await finalizePaymentSuccess(verifiedPay.mpesa_receipt || 'MPesa', verifiedPay.amount);
                             return;
                         }
                     } catch { /* ignore */ }
 
-                    setError('Payment confirmation is taking slightly longer. Check your M-Pesa SMS or tap "Check Status".');
-                    setStep('failed');
-                    setProcessing(false);
+                    finalizePaymentFailure(
+                        'No payment confirmation received yet. If you have not entered your PIN, check your phone or tap "Check If Payment Went Through".'
+                    );
                 },
             });
         } catch (err: any) {
-            if (timerRef.current) clearInterval(timerRef.current);
-            setError(err.message || 'Payment initiation failed.');
-            setStep('failed');
-            setProcessing(false);
+            finalizePaymentFailure(err.message || 'Payment initiation failed.');
         }
     };
 
     const handleManualCheck = async () => {
+        if (paymentDoneRef.current) {
+            setStep('success');
+            return;
+        }
         if (!checkoutRef.current) {
             Alert.alert('Notice', 'No active payment session found. Please initiate a payment.');
             return;
         }
         setManualChecking(true);
         try {
+            const expectedAmt = Math.round(parseFloat(amount) || 0);
             if (payMethod === 'KCB') {
                 const res = await fetch('https://arms-opal.vercel.app/api/kcb/confirm', {
                     method: 'POST',
@@ -337,25 +349,16 @@ export default function PayRentScreen({ session, onBack, onPaymentComplete }: Pr
                     body: JSON.stringify({
                         checkoutRequestId: checkoutRef.current,
                         tenantId: session.tenant_id,
-                        amount: Math.round(parseFloat(amount)),
+                        amount: expectedAmt,
                     }),
                 });
                 const data = await res.json();
                 if (res.ok && data?.success && data?.status === 'Completed') {
-                    if (timerRef.current) clearInterval(timerRef.current);
-                    paymentDoneRef.current = true;
-                    const [newBal, newPen] = await Promise.all([
-                        refreshTenantBalance(session.tenant_id),
-                        getTenantActivePenalties(session.tenant_id),
-                    ]);
-                    setBalance(newBal);
-                    setPenaltyInfo(newPen);
-                    await updateSessionBalance(newBal);
-                    setReceipt(data.receipt || 'KCB-STK');
-                    setPaidAmount(data.amount || Math.round(parseFloat(amount)));
-                    setStep('success');
-                    setProcessing(false);
-                    setManualChecking(false);
+                    await finalizePaymentSuccess(data.receipt || 'KCB-STK', data.amount || expectedAmt);
+                    return;
+                }
+                if (data?.status === 'Failed' || data?.status === 'Cancelled') {
+                    finalizePaymentFailure(data?.reason || 'Payment was cancelled or failed. Money was NOT deducted.');
                     return;
                 }
             } else {
@@ -364,39 +367,33 @@ export default function PayRentScreen({ session, onBack, onPaymentComplete }: Pr
                     { headers: { Accept: 'application/json' } }
                 );
                 const data = await res.json();
-                if (data?.confirmed) {
-                    if (timerRef.current) clearInterval(timerRef.current);
-                    paymentDoneRef.current = true;
-                    const [newBal, newPen] = await Promise.all([
-                        refreshTenantBalance(session.tenant_id),
-                        getTenantActivePenalties(session.tenant_id),
-                    ]);
-                    setBalance(newBal);
-                    setPenaltyInfo(newPen);
-                    await updateSessionBalance(newBal);
-                    setReceipt(data.receipt || 'MPESA');
-                    setPaidAmount(data.amount || Math.round(parseFloat(amount)));
-                    setStep('success');
-                    setProcessing(false);
-                    setManualChecking(false);
+                const statusLower = String(data?.status || '').toLowerCase();
+                if (statusLower === 'completed') {
+                    await finalizePaymentSuccess(data.mpesaReceipt || 'MPesa', data.amountPaid || expectedAmt);
+                    return;
+                }
+                if (statusLower === 'failed' || statusLower === 'cancelled') {
+                    finalizePaymentFailure(data?.resultDesc || 'Payment was cancelled or rejected. Money was NOT deducted.');
                     return;
                 }
             }
 
-            // DB check fallback
-            const latest = await getLatestPayment(session.tenant_id);
-            if (latest && latest.amount > 0) {
-                const newBal = await refreshTenantBalance(session.tenant_id);
-                setBalance(newBal);
-                setReceipt(latest.mpesa_receipt || 'CONFIRMED');
-                setPaidAmount(latest.amount);
-                setStep('success');
-                setProcessing(false);
-                setManualChecking(false);
+            // Strict DB check strictly for THIS checkoutRequestId & after initial snapshot (never old payments)
+            const verifiedPay = await findConfirmedPaymentForCheckout({
+                tenantId: session.tenant_id,
+                checkoutRequestId: checkoutRef.current,
+                initialPaymentId: initialSnapshotRef.current.paymentId,
+                snapshotOk: initialSnapshotRef.current.ok,
+            });
+            if (verifiedPay) {
+                await finalizePaymentSuccess(verifiedPay.mpesa_receipt || 'CONFIRMED', verifiedPay.amount);
                 return;
             }
 
-            Alert.alert('Still In Progress', 'Payment is still being processed by the telecom network. Please wait a few seconds and tap again.');
+            Alert.alert(
+                'Still Waiting',
+                'No payment confirmation received yet. If you have not entered your M-Pesa PIN on your phone, please complete the prompt or cancel.'
+            );
         } catch (e: any) {
             Alert.alert('Status Check', e.message || 'Could not verify status yet.');
         } finally {
@@ -405,6 +402,7 @@ export default function PayRentScreen({ session, onBack, onPaymentComplete }: Pr
     };
 
     const resetForNextPayment = () => {
+        abortActivePolling();
         setStep('amount');
         setAmount('');
         setError('');
@@ -416,8 +414,7 @@ export default function PayRentScreen({ session, onBack, onPaymentComplete }: Pr
         setPayMethod('KCB');
         checkoutRef.current = null;
         paymentDoneRef.current = false;
-        if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
-        if (cleanupRef.current) { cleanupRef.current(); cleanupRef.current = null; }
+        initialSnapshotRef.current = { ok: false, paymentId: 0, receipt: null, createdAt: null };
         loadBalance();
     };
 
@@ -528,7 +525,7 @@ function FireworksBurst() {
             <View style={styles.root}>
                 <StatusBar barStyle="light-content" backgroundColor="#0a0f1d" translucent={false} />
                 <View style={styles.pinnedHeader}>
-                    <TouchableOpacity onPress={onBack} style={styles.backBtn}>
+                    <TouchableOpacity onPress={onPaymentComplete} style={styles.backBtn}>
                         <Text style={styles.backBtnText}>← Dashboard</Text>
                     </TouchableOpacity>
                     <View style={styles.headerTitleWrap}>
@@ -593,7 +590,7 @@ function FireworksBurst() {
                             </TouchableOpacity>
 
                             <TouchableOpacity
-                                onPress={onBack}
+                                onPress={onPaymentComplete}
                                 activeOpacity={0.75}
                                 style={styles.doneBtn}
                             >
@@ -615,7 +612,7 @@ function FireworksBurst() {
             <View style={styles.root}>
                 <StatusBar barStyle="light-content" backgroundColor="#0a0f1d" translucent={false} />
                 <View style={styles.pinnedHeader}>
-                    <TouchableOpacity onPress={() => setStep('amount')} style={styles.backBtn}>
+                    <TouchableOpacity onPress={() => { abortActivePolling(); setProcessing(false); setStep('amount'); }} style={styles.backBtn}>
                         <Text style={styles.backBtnText}>← Cancel</Text>
                     </TouchableOpacity>
                     <View style={styles.headerTitleWrap}>
@@ -659,7 +656,7 @@ function FireworksBurst() {
                         </TouchableOpacity>
 
                         <TouchableOpacity
-                            onPress={() => setStep('amount')}
+                            onPress={() => { abortActivePolling(); setProcessing(false); setStep('amount'); }}
                             style={styles.cancelLinkBtn}
                         >
                             <Text style={styles.cancelLinkText}>Change Amount or Cancel</Text>
@@ -678,7 +675,7 @@ function FireworksBurst() {
             <View style={styles.root}>
                 <StatusBar barStyle="light-content" backgroundColor="#0a0f1d" translucent={false} />
                 <View style={styles.pinnedHeader}>
-                    <TouchableOpacity onPress={onBack} style={styles.backBtn}>
+                    <TouchableOpacity onPress={onPaymentComplete} style={styles.backBtn}>
                         <Text style={styles.backBtnText}>← Dashboard</Text>
                     </TouchableOpacity>
                     <View style={styles.headerTitleWrap}>
