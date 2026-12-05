@@ -12,17 +12,25 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const checkoutRequestId = searchParams.get("checkoutRequestId") || "";
     const invoiceNumber     = searchParams.get("invoiceNumber")     || "";
+    const source            = searchParams.get("source")            || "";
+    const client            = searchParams.get("client")            || "";
+    // Already-installed legacy v5.x APKs omit source/client and wrongly fire getLatestPayment()
+    // at 25s if status is still Pending. Returning Failed after 22.5s (without mutating DB)
+    // triggers onFailed instead of fake Success when a tenant delays entering their PIN.
+    const isLegacyMobilePoll = source !== "web" && client !== "mobile_v2";
 
     if (!checkoutRequestId && !invoiceNumber) {
         return NextResponse.json({ error: "checkoutRequestId required" }, { status: 400 });
     }
 
     try {
+        let pendingCreatedAt: string | null = null;
+
         // ── 1. Exact checkout_request_id match in arms_kcb_stk_requests ──
         if (checkoutRequestId) {
             const { data } = await supabase
                 .from("arms_kcb_stk_requests")
-                .select("status, mpesa_receipt, amount_paid, result_code, result_desc, amount")
+                .select("status, mpesa_receipt, amount_paid, result_code, result_desc, amount, created_at")
                 .eq("checkout_request_id", checkoutRequestId)
                 .maybeSingle();
 
@@ -41,6 +49,9 @@ export async function GET(req: NextRequest) {
                         resultCode: data.result_code || "",
                         resultDesc: data.result_desc || "",
                     });
+                }
+                if (s === "pending" && data.created_at) {
+                    pendingCreatedAt = data.created_at;
                 }
             }
         }
@@ -62,6 +73,20 @@ export async function GET(req: NextRequest) {
                     status:  "Completed",
                     receipt: pay.mpesa_receipt || "",
                     amount:  pay.amount || 0,
+                });
+            }
+        }
+
+        // Silent safeguard for already-installed v5.x APKs right before their 25s onTimeout fallback:
+        // leave DB record Pending so a late PIN/callback still posts normally, while preventing
+        // the legacy APK from triggering onTimeout -> getLatestPayment() false success.
+        if (isLegacyMobilePoll && pendingCreatedAt) {
+            const elapsedMs = Date.now() - new Date(pendingCreatedAt).getTime();
+            if (elapsedMs >= 22500) {
+                return NextResponse.json({
+                    status:     "Failed",
+                    resultCode: "1038",
+                    resultDesc: "No M-Pesa PIN confirmation received in time. If you did not enter your PIN, money was NOT deducted. Check History if you completed payment.",
                 });
             }
         }

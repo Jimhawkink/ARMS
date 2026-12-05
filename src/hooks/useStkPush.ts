@@ -112,7 +112,7 @@ export function useStkPush({ onReceiptReceived }: UseStkPushOptions): UseStkPush
             try {
                 if (isKcbRef.current) {
                     const kcbRes = await fetch(
-                        `/api/kcb/status?checkoutRequestId=${encodeURIComponent(checkoutRequestId)}&tenantId=${tenantIdRef.current || ''}`
+                        `/api/kcb/status?checkoutRequestId=${encodeURIComponent(checkoutRequestId)}&tenantId=${tenantIdRef.current || ''}&source=web`
                     );
                     if (kcbRes.ok) {
                         const kcbData = await kcbRes.json();
