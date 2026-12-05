@@ -1460,7 +1460,7 @@ export function pollKCBResult(params: {
 
     // Build URL with all available IDs — server does multi-fallback lookup
     const buildUrl = () => {
-        let url = `${ARMS_API_URL}/kcb/status?checkoutRequestId=${encodeURIComponent(params.checkoutRequestId)}`;
+        let url = `${ARMS_API_URL}/kcb/status?checkoutRequestId=${encodeURIComponent(params.checkoutRequestId)}&client=mobile_v2`;
         if (params.tenantId)      url += `&tenantId=${params.tenantId}`;
         if (params.invoiceNumber) url += `&invoiceNumber=${encodeURIComponent(params.invoiceNumber)}`;
         return url;
