@@ -29,7 +29,7 @@ import {
     RadialLinearScale,
     RadarController,
 } from 'chart.js';
-import { Bar, Line, Doughnut, Radar } from 'react-chartjs-2';
+import { Bar, Line, Radar } from 'react-chartjs-2';
 import { topProgress } from '@/components/TopProgressBar';
 import KcbBuniNotificationToast from '@/components/KcbBuniNotificationToast';
 import { UltraHeroCard } from '@/components/dashboard/UltraHeroCard';
@@ -42,17 +42,23 @@ import {
     type RentalTrendPoint,
 } from '@/components/dashboard/UltraRentalCharts';
 import { KcbTillsDashPanel, type KcbSummary } from '@/components/dashboard/KcbTillsDashPanel';
+import { C2BUnlinkedFeedCard } from '@/components/dashboard/C2BUnlinkedFeedCard';
+import { AuroraPagination } from '@/components/dashboard/AuroraPagination';
 import { UltraModuleMatrix, type ArmsModuleMatrixData } from '@/components/dashboard/UltraModuleMatrix';
 import {
     LuActivity,
     LuArrowRight,
+    LuAward,
     LuBuilding2,
     LuCalendar,
+    LuChartBar,
     LuChartColumn,
+    LuChartLine,
     LuChartPie,
-    LuChevronLeft,
+    LuChevronDown,
     LuChevronRight,
     LuCircleCheck,
+    LuClock,
     LuCreditCard,
     LuDroplet,
     LuEye,
@@ -71,6 +77,7 @@ import {
     LuSlidersHorizontal,
     LuSmartphone,
     LuSparkles,
+    LuTrendingDown,
     LuTrendingUp,
     LuTriangleAlert,
     LuUsers,
@@ -136,6 +143,21 @@ function LivePill({ online, label }: { online: boolean; label: string }) {
 }
 
 /**
+ * Generates a vertical Chart.js canvas gradient anchored to the chart plot area.
+ */
+function makeVerticalGradient(topColor: string, bottomColor: string, fallback: string) {
+    return (ctx: any) => {
+        const chart = ctx?.chart;
+        if (!chart?.chartArea) return fallback;
+        const { top, bottom } = chart.chartArea;
+        const gradient = chart.ctx.createLinearGradient(0, top, 0, bottom);
+        gradient.addColorStop(0, topColor);
+        gradient.addColorStop(1, bottomColor);
+        return gradient;
+    };
+}
+
+/**
  * Executive Aurora ARMS Rental Command Dashboard.
  */
 export default function DashboardPage() {
@@ -161,8 +183,14 @@ export default function DashboardPage() {
     const [gridTab, setGridTab] = useState<'all' | 'unpaid' | 'paid'>('all');
     const [showArrearsGrid, setShowArrearsGrid] = useState(false);
     const [chartTab, setChartTab] = useState<'revenue' | 'cashmpesa' | 'rate' | 'radar'>('revenue');
+    const PAGE_SIZE = 10;
     const [gridPage, setGridPage] = useState(1);
-    const pageSize = 15;
+    const [streamPage, setStreamPage] = useState(1);
+    const [overduePage, setOverduePage] = useState(1);
+    const [estatePage, setEstatePage] = useState(1);
+    const [miniPage, setMiniPage] = useState(1);
+    const [miniFilter, setMiniFilter] = useState<'all' | 'debt' | 'paid'>('all');
+    const [recoveryPage, setRecoveryPage] = useState(1);
 
     // Omni-search & granular filters
     const [searchQuery, setSearchQuery] = useState('');
@@ -259,22 +287,24 @@ export default function DashboardPage() {
     }, [searchQuery, allTenants]);
 
     useEffect(() => {
-        if (!miniSearch.trim()) {
-            setMiniResults([]);
-            return;
-        }
         const q = miniSearch.toLowerCase().trim();
-        setMiniResults(
-            (allTenants || [])
-                .filter(
-                    (t: any) =>
-                        t.tenant_name?.toLowerCase().includes(q) ||
-                        t.phone?.includes(q) ||
-                        t.arms_units?.unit_name?.toLowerCase().includes(q)
-                )
-                .slice(0, 6)
-        );
-    }, [miniSearch, allTenants]);
+        let list = (allTenants || []).filter((t: any) => !scopedLocationId || t.location_id === scopedLocationId);
+        if (miniFilter === 'debt') list = list.filter((t: any) => (t.balance || 0) > 0);
+        else if (miniFilter === 'paid') list = list.filter((t: any) => (t.balance || 0) <= 0);
+        if (q) {
+            list = list.filter(
+                (t: any) =>
+                    t.tenant_name?.toLowerCase().includes(q) ||
+                    t.phone?.includes(q) ||
+                    t.arms_units?.unit_name?.toLowerCase().includes(q) ||
+                    t.arms_locations?.location_name?.toLowerCase().includes(q)
+            );
+        } else {
+            list = [...list].sort((a: any, b: any) => (b.balance || 0) - (a.balance || 0));
+        }
+        setMiniResults(list);
+        setMiniPage(1);
+    }, [miniSearch, miniFilter, allTenants, scopedLocationId]);
 
     useEffect(() => {
         const handler = (e: MouseEvent) => {
@@ -303,10 +333,19 @@ export default function DashboardPage() {
         }
     };
 
+    const resetAllPages = () => {
+        setGridPage(1);
+        setStreamPage(1);
+        setOverduePage(1);
+        setEstatePage(1);
+        setMiniPage(1);
+        setRecoveryPage(1);
+    };
+
     const scopeEstate = (locId: number | null) => {
         setScopedLocationId(locId);
         setFilterLocation(locId ? String(locId) : '');
-        setGridPage(1);
+        resetAllPages();
         if (locId) localStorage.setItem('arms_location', String(locId));
         else localStorage.removeItem('arms_location');
         window.dispatchEvent(new CustomEvent('arms-location-sync', { detail: locId }));
@@ -430,7 +469,20 @@ export default function DashboardPage() {
         return items.sort((a, b) => (b.totalOwed || 0) - (a.totalOwed || 0));
     }, [unpaidRentData, searchQuery, filterLocation]);
 
-    const top5Overdue = filteredOverdue.slice(0, 5);
+    const estateTotalPages = Math.max(1, Math.ceil(estateSummaries.length / PAGE_SIZE));
+    const paginatedEstates = estateSummaries.slice((estatePage - 1) * PAGE_SIZE, estatePage * PAGE_SIZE);
+
+    const streamTotalPages = Math.max(1, Math.ceil(recentPayments.length / PAGE_SIZE));
+    const paginatedStream = recentPayments.slice((streamPage - 1) * PAGE_SIZE, streamPage * PAGE_SIZE);
+
+    const overdueTotalPages = Math.max(1, Math.ceil(filteredOverdue.length / PAGE_SIZE));
+    const paginatedOverdue = filteredOverdue.slice((overduePage - 1) * PAGE_SIZE, overduePage * PAGE_SIZE);
+
+    const miniTotalPages = Math.max(1, Math.ceil(miniResults.length / PAGE_SIZE));
+    const paginatedMiniResults = miniResults.slice((miniPage - 1) * PAGE_SIZE, miniPage * PAGE_SIZE);
+
+    const recoveryTotalPages = Math.max(1, Math.ceil(arrearsPaymentsDetail.length / PAGE_SIZE));
+    const paginatedRecovery = arrearsPaymentsDetail.slice((recoveryPage - 1) * PAGE_SIZE, recoveryPage * PAGE_SIZE);
 
     const filteredGridItems = useMemo(() => {
         let items: any[] = [];
@@ -466,8 +518,8 @@ export default function DashboardPage() {
 
     const totalGridDue = filteredGridItems.reduce((s: number, b: any) => s + (b.balance || 0), 0);
     const totalGridPaid = filteredGridItems.reduce((s: number, b: any) => s + (b.amount_paid || 0), 0);
-    const totalPages = Math.ceil(filteredGridItems.length / pageSize) || 1;
-    const paginatedGridItems = filteredGridItems.slice((gridPage - 1) * pageSize, gridPage * pageSize);
+    const totalPages = Math.ceil(filteredGridItems.length / PAGE_SIZE) || 1;
+    const paginatedGridItems = filteredGridItems.slice((gridPage - 1) * PAGE_SIZE, gridPage * PAGE_SIZE);
 
     const clearFilters = () => {
         setSearchQuery('');
@@ -476,7 +528,7 @@ export default function DashboardPage() {
         setFilterDateFrom('');
         setFilterDateTo('');
         setFilterArrears('');
-        setGridPage(1);
+        resetAllPages();
     };
 
     const hasActiveFilters = Boolean(
@@ -544,13 +596,27 @@ export default function DashboardPage() {
         clearedArrearsCount: arrearsPaymentsDetail.length,
     };
 
-    // Chart.js configurations (styled cleanly for deep-dive Chart Hub tab)
+    // 12-month trajectory summary metrics for graph header strip
+    const total12MoBilled = analytics.reduce((s, a) => s + (Number(a.billed) || 0), 0);
+    const total12MoCollected = analytics.reduce((s, a) => s + (Number(a.collected) || 0), 0);
+    const avg12MoRate =
+        analytics.length > 0
+            ? Math.round(analytics.reduce((s, a) => s + (Number(a.rate) || 0), 0) / analytics.length)
+            : collRate;
+    const peak12Mo = analytics.reduce(
+        (best: any, cur: any) => ((Number(cur.collected) || 0) > (Number(best?.collected) || 0) ? cur : best),
+        analytics[0] || null
+    );
+
+    // Chart.js configurations with Executive Aurora vertical gradients
     const labels = analytics.map((a) => a.label);
     const commonTooltip = {
-        backgroundColor: '#0f172a',
-        padding: 12,
-        cornerRadius: 12,
-        borderColor: '#334155',
+        backgroundColor: '#071b45',
+        titleColor: '#93c5fd',
+        bodyColor: '#ffffff',
+        padding: 13,
+        cornerRadius: 14,
+        borderColor: 'rgba(16, 185, 129, 0.35)',
         borderWidth: 1,
         callbacks: {
             label: (c: any) => ` ${c.dataset.label}: KES ${(c.parsed.y ?? c.parsed)?.toLocaleString()}`,
@@ -559,11 +625,11 @@ export default function DashboardPage() {
     const commonScales = {
         y: {
             beginAtZero: true,
-            grid: { color: 'rgba(226, 232, 240, 0.7)' },
-            ticks: { callback: (v: any) => `${(v / 1000).toFixed(0)}K`, font: { size: 11 }, color: '#64748b' },
+            grid: { color: 'rgba(148, 163, 184, 0.16)', drawTicks: false },
+            ticks: { callback: (v: any) => `${(v / 1000).toFixed(0)}K`, font: { size: 11, weight: 'bold' as const }, color: '#64748b' },
             border: { display: false },
         },
-        x: { grid: { display: false }, ticks: { font: { size: 11 }, color: '#64748b' }, border: { display: false } },
+        x: { grid: { display: false }, ticks: { font: { size: 11, weight: 'bold' as const }, color: '#64748b' }, border: { display: false } },
     };
 
     const revenueLineData = {
@@ -573,23 +639,29 @@ export default function DashboardPage() {
                 label: 'Invoiced / Billed',
                 data: analytics.map((a) => a.billed),
                 borderColor: '#2563eb',
-                backgroundColor: 'rgba(37, 99, 235, 0.12)',
-                borderWidth: 2.5,
+                backgroundColor: makeVerticalGradient('rgba(37, 99, 235, 0.28)', 'rgba(37, 99, 235, 0.01)', 'rgba(37, 99, 235, 0.12)'),
+                borderWidth: 3,
                 tension: 0.42,
                 fill: true,
-                pointBackgroundColor: '#2563eb',
+                pointBackgroundColor: '#ffffff',
+                pointBorderColor: '#2563eb',
+                pointBorderWidth: 2.5,
                 pointRadius: 4,
+                pointHoverRadius: 7,
             },
             {
                 label: 'Rent Collected',
                 data: analytics.map((a) => a.collected),
                 borderColor: '#10b981',
-                backgroundColor: 'rgba(16, 185, 129, 0.12)',
-                borderWidth: 2.5,
+                backgroundColor: makeVerticalGradient('rgba(16, 185, 129, 0.34)', 'rgba(16, 185, 129, 0.01)', 'rgba(16, 185, 129, 0.14)'),
+                borderWidth: 3,
                 tension: 0.42,
                 fill: true,
-                pointBackgroundColor: '#10b981',
+                pointBackgroundColor: '#ffffff',
+                pointBorderColor: '#059669',
+                pointBorderWidth: 2.5,
                 pointRadius: 4,
+                pointHoverRadius: 7,
             },
         ],
     };
@@ -600,16 +672,16 @@ export default function DashboardPage() {
             {
                 label: 'Cash Inflow',
                 data: analytics.map((a) => a.cashCollected),
-                backgroundColor: 'rgba(59, 130, 246, 0.85)',
-                borderRadius: 8,
-                barPercentage: 0.62,
+                backgroundColor: makeVerticalGradient('#60a5fa', '#1d4ed8', 'rgba(59, 130, 246, 0.85)'),
+                borderRadius: 10,
+                barPercentage: 0.64,
             },
             {
                 label: 'KCB STK / M-Pesa',
                 data: analytics.map((a) => a.mpesaCollected),
-                backgroundColor: 'rgba(16, 185, 129, 0.85)',
-                borderRadius: 8,
-                barPercentage: 0.62,
+                backgroundColor: makeVerticalGradient('#34d399', '#059669', 'rgba(16, 185, 129, 0.85)'),
+                borderRadius: 10,
+                barPercentage: 0.64,
             },
         ],
     };
@@ -621,20 +693,26 @@ export default function DashboardPage() {
                 label: 'Collection Rate %',
                 data: analytics.map((a) => a.rate),
                 borderColor: '#2563eb',
-                backgroundColor: 'rgba(37, 99, 235, 0.08)',
-                borderWidth: 2.5,
-                tension: 0.4,
+                backgroundColor: makeVerticalGradient('rgba(37, 99, 235, 0.24)', 'rgba(37, 99, 235, 0.01)', 'rgba(37, 99, 235, 0.08)'),
+                borderWidth: 3,
+                tension: 0.42,
                 fill: true,
+                pointBackgroundColor: '#2563eb',
+                pointRadius: 4,
+                pointHoverRadius: 7,
                 yAxisID: 'y',
             },
             {
                 label: 'Unpaid Exposure (KES)',
                 data: analytics.map((a) => a.unpaid),
-                borderColor: '#ef4444',
-                backgroundColor: 'rgba(239, 68, 68, 0.08)',
-                borderWidth: 2.5,
-                tension: 0.4,
+                borderColor: '#e11d48',
+                backgroundColor: makeVerticalGradient('rgba(225, 29, 72, 0.22)', 'rgba(225, 29, 72, 0.01)', 'rgba(239, 68, 68, 0.08)'),
+                borderWidth: 3,
+                tension: 0.42,
                 fill: true,
+                pointBackgroundColor: '#e11d48',
+                pointRadius: 4,
+                pointHoverRadius: 7,
                 yAxisID: 'y1',
             },
         ],
@@ -652,15 +730,23 @@ export default function DashboardPage() {
                     mpesaAdoptionRate,
                     Math.min(100, Math.max(0, operatingMargin > 0 ? operatingMargin : collRate - 10)),
                 ],
-                backgroundColor: 'rgba(16, 185, 129, 0.2)',
+                backgroundColor: 'rgba(16, 185, 129, 0.22)',
                 borderColor: '#059669',
-                borderWidth: 2.5,
-                pointBackgroundColor: '#059669',
+                borderWidth: 3,
+                pointBackgroundColor: '#1d4ed8',
                 pointBorderColor: '#ffffff',
-                pointRadius: 4,
+                pointBorderWidth: 2,
+                pointRadius: 5,
             },
         ],
     };
+
+    const arrearsBarPalettes: [string, string, string][] = [
+        ['#34d399', '#059669', 'rgba(16, 185, 129, 0.85)'],
+        ['#fbbf24', '#d97706', 'rgba(245, 158, 11, 0.85)'],
+        ['#fb7185', '#e11d48', 'rgba(239, 68, 68, 0.85)'],
+        ['#e11d48', '#881337', 'rgba(185, 28, 28, 0.85)'],
+    ];
 
     const arrearsHistData = {
         labels: arrearsBrackets.map((b) => b.label),
@@ -668,14 +754,13 @@ export default function DashboardPage() {
             {
                 label: 'Tenants',
                 data: arrearsBrackets.map((b) => b.count),
-                backgroundColor: [
-                    'rgba(16, 185, 129, 0.85)',
-                    'rgba(245, 158, 11, 0.85)',
-                    'rgba(239, 68, 68, 0.85)',
-                    'rgba(185, 28, 28, 0.85)',
-                ],
-                borderRadius: 8,
-                barPercentage: 0.6,
+                backgroundColor: (ctx: any) => {
+                    const [topColor, bottomColor, fallback] =
+                        arrearsBarPalettes[ctx?.dataIndex ?? 0] || arrearsBarPalettes[0];
+                    return makeVerticalGradient(topColor, bottomColor, fallback)(ctx);
+                },
+                borderRadius: 10,
+                barPercentage: 0.62,
             },
         ],
     };
@@ -843,22 +928,28 @@ export default function DashboardPage() {
                     </div>
                 )}
 
-                {/* Expandable Omni-Search & Granular Telemetry Filter Deck */}
+                {/* Expandable Omni-Search & Granular Telemetry Filter Deck (Executive Aurora Controls) */}
                 {(showFiltersDeck || hasActiveFilters) && (
-                    <div className="pt-3 border-t border-slate-100 space-y-3">
-                        <div className="flex items-center gap-3 flex-wrap sm:flex-nowrap">
-                            <div className="relative flex-1 min-w-[220px]" ref={searchRef}>
-                                <LuSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+                    <div className="pt-3.5 border-t border-slate-100/90 space-y-3">
+                        <div className="flex items-center gap-2.5 flex-wrap xl:flex-nowrap">
+                            <div className="relative flex-1 min-w-[230px]" ref={searchRef}>
+                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-xs pointer-events-none">
+                                    <LuSearch size={12} />
+                                </span>
                                 <input
                                     type="text"
                                     value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    onChange={(e) => {
+                                        setSearchQuery(e.target.value);
+                                        setGridPage(1);
+                                        setOverduePage(1);
+                                    }}
                                     onKeyDown={handleSearchKeyDown}
                                     onFocus={() => {
                                         if (searchQuery.trim() && searchResults.length > 0) setShowSearchDropdown(true);
                                     }}
                                     placeholder="Search tenant name, unit number, phone, estate..."
-                                    className="w-full pl-9 pr-8 py-2 bg-[#f8faff] border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                                    className="w-full pl-10 pr-8 py-2.5 bg-[#f8faff] border border-blue-200/80 rounded-2xl text-xs font-bold text-slate-800 placeholder-slate-400 shadow-xs focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
                                 />
                                 {searchQuery && (
                                     <button
@@ -867,9 +958,9 @@ export default function DashboardPage() {
                                             setSearchQuery('');
                                             setShowSearchDropdown(false);
                                         }}
-                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200/70 text-slate-500 hover:text-slate-800 flex items-center justify-center"
                                     >
-                                        <LuX size={14} />
+                                        <LuX size={11} />
                                     </button>
                                 )}
 
@@ -915,60 +1006,80 @@ export default function DashboardPage() {
                                 )}
                             </div>
 
-                            <select
-                                value={filterLocation}
-                                onChange={(e) => {
-                                    setFilterLocation(e.target.value);
-                                    setGridPage(1);
-                                }}
-                                className="px-3 py-2 bg-[#f8faff] border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500"
-                            >
-                                <option value="">All Estates ({locations.length})</option>
-                                {locations.map((l) => (
-                                    <option key={l.location_id} value={String(l.location_id)}>
-                                        {l.location_name}
-                                    </option>
-                                ))}
-                            </select>
+                            {/* Icon-Badged Estate Selector */}
+                            <div className="relative flex items-center bg-[#f8faff] border border-blue-200/80 rounded-2xl pl-2.5 pr-7 py-2 shadow-xs">
+                                <span className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center mr-2 shrink-0">
+                                    <LuBuilding2 size={12} />
+                                </span>
+                                <select
+                                    value={filterLocation}
+                                    onChange={(e) => {
+                                        setFilterLocation(e.target.value);
+                                        setGridPage(1);
+                                        setOverduePage(1);
+                                    }}
+                                    className="appearance-none bg-transparent text-xs font-extrabold text-slate-800 focus:outline-none pr-3 cursor-pointer"
+                                >
+                                    <option value="">All Estates ({locations.length})</option>
+                                    {locations.map((l) => (
+                                        <option key={l.location_id} value={String(l.location_id)}>
+                                            {l.location_name}
+                                        </option>
+                                    ))}
+                                </select>
+                                <LuChevronDown size={13} className="absolute right-2.5 text-slate-400 pointer-events-none" />
+                            </div>
 
-                            <select
-                                value={filterStatusLevel}
-                                onChange={(e) => {
-                                    setFilterStatusLevel(e.target.value);
-                                    setGridPage(1);
-                                }}
-                                className="px-3 py-2 bg-[#f8faff] border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500"
-                            >
-                                <option value="all">All Folio Statuses</option>
-                                <option value="unpaid">⚠️ Unpaid / Overdue</option>
-                                <option value="paid">✅ Fully Paid</option>
-                                <option value="partial">⏳ Partial Settlement</option>
-                            </select>
+                            {/* Icon-Badged Folio Status Selector */}
+                            <div className="relative flex items-center bg-[#f8faff] border border-blue-200/80 rounded-2xl pl-2.5 pr-7 py-2 shadow-xs">
+                                <span className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center mr-2 shrink-0">
+                                    <LuCircleCheck size={12} />
+                                </span>
+                                <select
+                                    value={filterStatusLevel}
+                                    onChange={(e) => {
+                                        setFilterStatusLevel(e.target.value);
+                                        setGridPage(1);
+                                    }}
+                                    className="appearance-none bg-transparent text-xs font-extrabold text-slate-800 focus:outline-none pr-3 cursor-pointer"
+                                >
+                                    <option value="all">All Folio Statuses</option>
+                                    <option value="unpaid">Unpaid / Overdue</option>
+                                    <option value="paid">Fully Paid</option>
+                                    <option value="partial">Partial Settlement</option>
+                                </select>
+                                <LuChevronDown size={13} className="absolute right-2.5 text-slate-400 pointer-events-none" />
+                            </div>
 
                             <button
                                 type="button"
                                 onClick={() => setShowAdvancedFilters((f) => !f)}
-                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#f8faff] border border-slate-200 text-slate-700 hover:border-blue-400"
+                                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-black border transition-all ${
+                                    showAdvancedFilters
+                                        ? 'bg-gradient-to-r from-[#071b45] to-[#1d4ed8] text-white border-transparent shadow-md'
+                                        : 'bg-[#f8faff] border-blue-200/80 text-slate-700 hover:border-blue-400'
+                                }`}
                             >
-                                <LuSlidersHorizontal size={13} /> Dates/Debt
+                                <LuSlidersHorizontal size={13} />
+                                <span>Dates &amp; Debt</span>
                             </button>
 
                             {hasActiveFilters && (
                                 <button
                                     type="button"
                                     onClick={clearFilters}
-                                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 hover:bg-rose-100"
+                                    className="inline-flex items-center gap-1 px-3 py-2.5 rounded-2xl text-xs font-black text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 transition"
                                 >
-                                    <LuX size={12} /> Reset
+                                    <LuX size={12} /> Reset All
                                 </button>
                             )}
                         </div>
 
                         {showAdvancedFilters && (
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
-                                <div>
-                                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                                        Billed From
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2.5 border-t border-slate-100">
+                                <div className="bg-[#f8faff] border border-slate-200/90 rounded-2xl px-3 py-2">
+                                    <label className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-blue-600 mb-1">
+                                        <LuCalendar size={11} /> Billed From
                                     </label>
                                     <input
                                         type="date"
@@ -977,12 +1088,12 @@ export default function DashboardPage() {
                                             setFilterDateFrom(e.target.value);
                                             setGridPage(1);
                                         }}
-                                        className="w-full px-3 py-1.5 bg-[#f8faff] border border-slate-200 rounded-xl text-xs font-semibold text-slate-700"
+                                        className="w-full bg-transparent text-xs font-bold text-slate-800 focus:outline-none"
                                     />
                                 </div>
-                                <div>
-                                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                                        Billed To
+                                <div className="bg-[#f8faff] border border-slate-200/90 rounded-2xl px-3 py-2">
+                                    <label className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-blue-600 mb-1">
+                                        <LuCalendar size={11} /> Billed To
                                     </label>
                                     <input
                                         type="date"
@@ -991,12 +1102,12 @@ export default function DashboardPage() {
                                             setFilterDateTo(e.target.value);
                                             setGridPage(1);
                                         }}
-                                        className="w-full px-3 py-1.5 bg-[#f8faff] border border-slate-200 rounded-xl text-xs font-semibold text-slate-700"
+                                        className="w-full bg-transparent text-xs font-bold text-slate-800 focus:outline-none"
                                     />
                                 </div>
-                                <div>
-                                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                                        Debt Bracket
+                                <div className="bg-[#f8faff] border border-slate-200/90 rounded-2xl px-3 py-2 relative">
+                                    <label className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-rose-600 mb-1">
+                                        <LuShieldAlert size={11} /> Debt Bracket
                                     </label>
                                     <select
                                         value={filterArrears}
@@ -1004,7 +1115,7 @@ export default function DashboardPage() {
                                             setFilterArrears(e.target.value);
                                             setGridPage(1);
                                         }}
-                                        className="w-full px-3 py-1.5 bg-[#f8faff] border border-slate-200 rounded-xl text-xs font-semibold text-slate-700"
+                                        className="w-full bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
                                     >
                                         <option value="">All Debt Amounts</option>
                                         <option value="below5k">Under KES 5,000</option>
@@ -1309,65 +1420,152 @@ export default function DashboardPage() {
                         periodLabel={now.toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })}
                     />
 
-                    {/* Net Revenue Horizons Strip (P&L) */}
-                    <div className="bg-white/90 backdrop-blur-xl rounded-[22px] border border-white/95 shadow-[0_4px_24px_rgba(20,50,120,0.06)] p-4 sm:p-5">
-                        <div className="flex items-center justify-between mb-3.5 flex-wrap gap-2">
-                            <div>
-                                <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
-                                    <span>💹</span> Net Operating Inflow Ledger (Collected Rent − Expenses)
-                                </h2>
-                                <p className="text-xs text-slate-400 mt-0.5">
-                                    Real-time net yields across four operational horizons · Pace {fmtKES(dailyCollectionPace)}/day
-                                </p>
+                    {/* Net Revenue Horizons Strip (Executive 3D-Orb Pearl-Aurora Cards) */}
+                    <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden">
+                        <div
+                            className="px-5 py-3.5 text-white flex items-center justify-between flex-wrap gap-2"
+                            style={{ background: 'linear-gradient(115deg, #065f46 0%, #0f172a 48%, #1d4ed8 100%)' }}
+                        >
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center shadow-inner">
+                                    <LuLandmark size={18} />
+                                </div>
+                                <div>
+                                    <h2 className="text-sm font-black tracking-tight text-white">
+                                        Net Operating Inflow Ledger (Collected Rent − Expenses)
+                                    </h2>
+                                    <p className="text-[11px] text-blue-200/90 font-medium">
+                                        Real-time net yields across four operational horizons · Pace {fmtKES(dailyCollectionPace)}/day
+                                    </p>
+                                </div>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => router.push('/dashboard/reports')}
-                                className="text-xs font-bold text-blue-600 hover:text-blue-800 inline-flex items-center gap-1"
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-black text-white bg-white/15 hover:bg-white/25 border border-white/25 transition"
                             >
-                                Detailed Statement <LuChevronRight size={13} />
+                                <span>Detailed Statement</span> <LuChevronRight size={13} />
                             </button>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                             {[
-                                { period: 'Today', emoji: '📅', data: netRevenue?.today, bg: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)', border: '#86efac' },
-                                { period: 'This Week', emoji: '🗓️', data: netRevenue?.week, bg: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)', border: '#93c5fd' },
-                                { period: 'This Month', emoji: '📆', data: netRevenue?.month, bg: 'linear-gradient(135deg, #faf5ff 0%, #f3e8ff 100%)', border: '#d8b4fe' },
-                                { period: 'This Year (YTD)', emoji: '🏆', data: netRevenue?.year, bg: 'linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%)', border: '#fed7aa' },
+                                {
+                                    period: 'Today',
+                                    tag: '24H Pulse',
+                                    icon: LuZap,
+                                    data: netRevenue?.today,
+                                    accentGradient: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
+                                    orbGlow: 'radial-gradient(circle, rgba(16,185,129,0.22) 0%, rgba(16,185,129,0) 70%)',
+                                    barGradient: 'linear-gradient(90deg, #059669 0%, #34d399 100%)',
+                                    tintBorder: '#a7f3d0',
+                                    badgeBg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                                },
+                                {
+                                    period: 'This Week',
+                                    tag: '7D Window',
+                                    icon: LuActivity,
+                                    data: netRevenue?.week,
+                                    accentGradient: 'linear-gradient(135deg, #1d4ed8 0%, #3b82f6 100%)',
+                                    orbGlow: 'radial-gradient(circle, rgba(59,130,246,0.22) 0%, rgba(59,130,246,0) 70%)',
+                                    barGradient: 'linear-gradient(90deg, #1d4ed8 0%, #60a5fa 100%)',
+                                    tintBorder: '#bfdbfe',
+                                    badgeBg: 'bg-blue-50 text-blue-700 border-blue-200',
+                                },
+                                {
+                                    period: 'This Month',
+                                    tag: 'Billing Cycle',
+                                    icon: LuCalendar,
+                                    data: netRevenue?.month,
+                                    accentGradient: 'linear-gradient(135deg, #6d28d9 0%, #8b5cf6 100%)',
+                                    orbGlow: 'radial-gradient(circle, rgba(139,92,246,0.22) 0%, rgba(139,92,246,0) 70%)',
+                                    barGradient: 'linear-gradient(90deg, #6d28d9 0%, #a78bfa 100%)',
+                                    tintBorder: '#ddd6fe',
+                                    badgeBg: 'bg-violet-50 text-violet-700 border-violet-200',
+                                },
+                                {
+                                    period: 'This Year (YTD)',
+                                    tag: 'Annual Treasury',
+                                    icon: LuAward,
+                                    data: netRevenue?.year,
+                                    accentGradient: 'linear-gradient(135deg, #d97706 0%, #f59e0b 100%)',
+                                    orbGlow: 'radial-gradient(circle, rgba(245,158,11,0.24) 0%, rgba(245,158,11,0) 70%)',
+                                    barGradient: 'linear-gradient(90deg, #d97706 0%, #fbbf24 100%)',
+                                    tintBorder: '#fde68a',
+                                    badgeBg: 'bg-amber-50 text-amber-800 border-amber-200',
+                                },
                             ].map((item, i) => {
+                                const Icon = item.icon;
                                 const netVal = item.data?.net || 0;
                                 const collVal = item.data?.collected || 0;
                                 const expVal = item.data?.expenses || 0;
+                                const marginPct = collVal > 0 ? Math.max(0, Math.min(100, Math.round((netVal / collVal) * 100))) : netVal > 0 ? 100 : 0;
                                 return (
                                     <div
                                         key={i}
-                                        className="rounded-2xl p-3.5 border transition-all duration-200"
-                                        style={{ background: item.bg, borderColor: item.border }}
+                                        className="relative overflow-hidden rounded-[22px] bg-white p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(15,40,90,0.12)]"
+                                        style={{
+                                            border: `1.5px solid ${item.tintBorder}`,
+                                            boxShadow: '0 4px 18px rgba(15,40,90,0.06), inset 0 1px 0 rgba(255,255,255,0.9)',
+                                        }}
                                     >
-                                        <div className="flex items-center justify-between mb-1">
-                                            <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                                                {item.emoji} {item.period}
-                                            </span>
+                                        {/* Top left-to-right Aurora hairline accent */}
+                                        <div className="h-1 w-full rounded-full mb-3" style={{ background: item.accentGradient }} />
+
+                                        {/* Floating 3D glow orb top-right */}
+                                        <div
+                                            className="absolute -top-6 -right-6 w-28 h-28 rounded-full pointer-events-none"
+                                            style={{ background: item.orbGlow }}
+                                        />
+
+                                        <div className="relative flex items-center justify-between gap-2 mb-2.5">
+                                            <div className="flex items-center gap-2 min-w-0">
+                                                <div
+                                                    className="w-8 h-8 rounded-xl text-white flex items-center justify-center shadow-sm shrink-0"
+                                                    style={{ background: item.accentGradient }}
+                                                >
+                                                    <Icon size={15} />
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <p className="text-[11px] font-black uppercase tracking-wider text-slate-800 truncate">
+                                                        {item.period}
+                                                    </p>
+                                                    <p className="text-[9.5px] font-bold text-slate-400">{item.tag}</p>
+                                                </div>
+                                            </div>
                                             <span
-                                                className={`text-[9px] font-black px-2 py-0.5 rounded-full ${
-                                                    netVal >= 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                                                className={`inline-flex items-center gap-1 text-[9.5px] font-black px-2.5 py-0.5 rounded-full border shrink-0 ${
+                                                    netVal >= 0 ? item.badgeBg : 'bg-rose-50 text-rose-700 border-rose-200'
                                                 }`}
                                             >
-                                                {netVal >= 0 ? '▲ Surplus' : '▼ Deficit'}
+                                                {netVal >= 0 ? <LuTrendingUp size={10} /> : <LuTrendingDown size={10} />}
+                                                {netVal >= 0 ? 'Surplus' : 'Deficit'}
                                             </span>
                                         </div>
-                                        <p className={`text-lg font-black font-mono ${netVal >= 0 ? 'text-slate-900' : 'text-rose-600'}`}>
+
+                                        <p className={`relative text-xl font-black font-mono tracking-tight ${netVal >= 0 ? 'text-slate-900' : 'text-rose-600'}`}>
                                             {fmtKES(netVal)}
                                         </p>
-                                        <div className="mt-2 pt-2 border-t border-slate-200/70 space-y-0.5 text-[11px]">
-                                            <div className="flex justify-between text-slate-600">
-                                                <span>Inflow:</span>
-                                                <b className="text-emerald-700 font-mono">{fmtKES(collVal)}</b>
+
+                                        {/* Net Efficiency Margin Bar */}
+                                        <div className="relative mt-2.5 mb-2.5">
+                                            <div className="flex items-center justify-between text-[9.5px] font-bold text-slate-500 mb-1">
+                                                <span>Net Retention</span>
+                                                <span className="font-black text-slate-700">{marginPct}%</span>
                                             </div>
-                                            <div className="flex justify-between text-slate-600">
-                                                <span>Expenses:</span>
-                                                <b className="text-rose-600 font-mono">{fmtKES(expVal)}</b>
+                                            <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                                                <div className="h-full rounded-full" style={{ width: `${marginPct}%`, background: item.barGradient }} />
+                                            </div>
+                                        </div>
+
+                                        <div className="relative grid grid-cols-2 gap-1.5 text-[10.5px]">
+                                            <div className="rounded-xl px-2.5 py-1.5 bg-emerald-50/75 border border-emerald-100">
+                                                <span className="block text-[9px] font-bold text-emerald-700 uppercase">Inflow</span>
+                                                <b className="font-mono font-black text-emerald-800 truncate block">{fmtKES(collVal)}</b>
+                                            </div>
+                                            <div className="rounded-xl px-2.5 py-1.5 bg-rose-50/75 border border-rose-100 text-right">
+                                                <span className="block text-[9px] font-bold text-rose-600 uppercase">OpEx</span>
+                                                <b className="font-mono font-black text-rose-700 truncate block">{fmtKES(expVal)}</b>
                                             </div>
                                         </div>
                                     </div>
@@ -1378,76 +1576,161 @@ export default function DashboardPage() {
                 </>
             )}
 
-            {/* KCB BUNI TILLS PANEL */}
+            {/* KCB BUNI TILLS PERFORMANCE & IMAGE-2 M-PESA / KCB UNLINKED C2B QUEUE */}
             {(activeTab === 'overview' || activeTab === 'kcb') && (
-                <KcbTillsDashPanel allTenants={allTenants} onSummary={setKcbSummary} />
+                <div className="space-y-4">
+                    <KcbTillsDashPanel allTenants={allTenants} onSummary={setKcbSummary} />
+                    <C2BUnlinkedFeedCard
+                        locationId={scopedLocationId}
+                        onActionComplete={() => loadData(scopedLocationId, true)}
+                    />
+                </div>
             )}
 
-            {/* REVENUE BAR CHART & CHANNEL MIX DONUT */}
+            {/* REVENUE BAR CHART + PAYMENT CHANNEL MIX DONUT + OCCUPANCY RADIAL RING */}
             {(activeTab === 'overview' || activeTab === 'kcb') && (
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
-                    <div className="lg:col-span-2 bg-white/90 backdrop-blur-xl rounded-[22px] border border-white/95 shadow-[0_4px_24px_rgba(20,50,120,0.06)] p-4">
-                        <div className="flex items-center justify-between mb-2">
-                            <div>
-                                <p className="text-xs font-black text-slate-800 tracking-tight">
-                                    📊 Total Rent Collected vs KCB / M-Pesa Digital
-                                </p>
-                                <p className="text-[10px] text-slate-400 font-medium">
-                                    Monthly collection trajectory compared with instant mobile settlements
-                                </p>
+                <div className="grid grid-cols-1 lg:grid-cols-4 gap-3.5">
+                    <div className="lg:col-span-2 bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col">
+                        <div
+                            className="flex items-center justify-between px-4 py-3 text-white"
+                            style={{ background: 'linear-gradient(115deg, #071b45 0%, #1d4ed8 65%, #059669 100%)' }}
+                        >
+                            <div className="flex items-center gap-2 min-w-0">
+                                <span className="w-7 h-7 rounded-lg bg-white/15 border border-white/20 text-emerald-300 flex items-center justify-center shrink-0">
+                                    <LuChartBar size={14} />
+                                </span>
+                                <div className="min-w-0">
+                                    <p className="text-xs font-black tracking-tight text-white truncate">
+                                        Rent Collected vs KCB / M-Pesa Digital
+                                    </p>
+                                    <p className="text-[10px] text-blue-100/80 font-medium truncate">
+                                        Monthly settlements &amp; instant digital mix
+                                    </p>
+                                </div>
                             </div>
                             <Link
                                 href="/dashboard/kcb-transactions"
-                                className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-700"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-black bg-white/15 hover:bg-white/25 text-white border border-white/20 shrink-0 transition"
                             >
                                 <span>KCB Ledger</span>
                                 <LuChevronRight size={11} />
                             </Link>
                         </div>
-                        <div className="flex items-center gap-4 mb-1 text-[10px]">
-                            <span className="flex items-center gap-1.5 font-bold text-slate-600">
-                                <span className="w-2.5 h-2.5 rounded bg-blue-500 inline-block" /> Total Collected
-                            </span>
-                            <span className="flex items-center gap-1.5 font-bold text-slate-600">
-                                <span className="w-2.5 h-2.5 rounded bg-emerald-500 inline-block" /> KCB / M-Pesa Digital
-                            </span>
+
+                        <div className="p-4 flex-1 flex flex-col justify-between">
+                            <div className="flex items-center justify-between gap-2 mb-2 text-[10px] flex-wrap">
+                                <div className="flex items-center gap-4">
+                                    <span className="flex items-center gap-1.5 font-extrabold text-slate-700">
+                                        <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" /> Total Collected
+                                    </span>
+                                    <span className="flex items-center gap-1.5 font-extrabold text-slate-700">
+                                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> KCB / M-Pesa
+                                    </span>
+                                </div>
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-black">
+                                    {mpesaAdoptionRate}% Digital
+                                </span>
+                            </div>
+                            <RevenueBreakdownBarChart data={trendPoints} />
                         </div>
-                        <RevenueBreakdownBarChart data={trendPoints} />
                     </div>
 
-                    <div className="bg-white/90 backdrop-blur-xl rounded-[22px] border border-white/95 shadow-[0_4px_24px_rgba(20,50,120,0.06)] p-4 flex flex-col justify-between">
-                        <div className="flex items-center justify-between mb-2">
+                    <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col justify-between">
+                        <div
+                            className="flex items-center justify-between px-4 py-3 text-white"
+                            style={{ background: 'linear-gradient(115deg, #065f46 0%, #0f172a 70%, #1d4ed8 100%)' }}
+                        >
                             <div>
-                                <p className="text-xs font-black text-slate-800 tracking-tight">💎 Payment Channel Mix</p>
-                                <p className="text-[10px] text-slate-400 font-medium">12-month volume split</p>
+                                <p className="text-xs font-black tracking-tight text-white">Channel Mix</p>
+                                <p className="text-[10px] text-blue-100/80 font-medium">12-mo volume split</p>
                             </div>
                             <Link
                                 href="/dashboard/analytics"
-                                className="text-[11px] font-bold text-blue-600 inline-flex items-center gap-0.5"
+                                className="px-2.5 py-1 rounded-full text-[10.5px] font-black bg-white/15 hover:bg-white/25 text-white border border-white/20 inline-flex items-center gap-0.5 transition"
                             >
-                                Analytics <LuChevronRight size={11} />
+                                Details <LuChevronRight size={10} />
                             </Link>
                         </div>
-                        <ChannelDonutWidget
-                            segments={[
-                                { label: 'KCB STK / M-Pesa', value: totalMpesa, color: '#10b981' },
-                                { label: 'Cash', value: totalCash, color: '#3b82f6' },
-                                { label: 'Other / Bank', value: totalOther, color: '#f59e0b' },
-                            ]}
-                            totalLabel={fmtShort(totalMpesa + totalCash + totalOther)}
-                        />
-                        <div className="grid grid-cols-3 gap-1.5 text-center pt-2 mt-2 border-t border-slate-100">
-                            <div className="rounded-xl py-1.5 bg-emerald-50">
-                                <p className="text-xs font-black text-emerald-700">{locations.length}</p>
-                                <p className="text-[9px] font-bold text-slate-500">Estates</p>
+
+                        <div className="p-4 flex-1 flex flex-col justify-between">
+                            <ChannelDonutWidget
+                                segments={[
+                                    { label: 'KCB / M-Pesa', value: totalMpesa, color: '#10b981' },
+                                    { label: 'Cash', value: totalCash, color: '#3b82f6' },
+                                    { label: 'Other / Bank', value: totalOther, color: '#f59e0b' },
+                                ]}
+                                totalLabel={fmtShort(totalMpesa + totalCash + totalOther)}
+                            />
+                            <div className="grid grid-cols-3 gap-1.5 text-center pt-2.5 mt-2 border-t border-slate-100">
+                                <div className="rounded-xl py-1.5 bg-emerald-50 border border-emerald-100">
+                                    <p className="text-xs font-black text-emerald-700">{locations.length}</p>
+                                    <p className="text-[9px] font-bold text-slate-500">Estates</p>
+                                </div>
+                                <div className="rounded-xl py-1.5 bg-blue-50 border border-blue-100">
+                                    <p className="text-xs font-black text-blue-700">{totalUnitsCount}</p>
+                                    <p className="text-[9px] font-bold text-slate-500">Units</p>
+                                </div>
+                                <div className="rounded-xl py-1.5 bg-amber-50 border border-amber-100">
+                                    <p className="text-xs font-black text-amber-700">{activeTenantsCount}</p>
+                                    <p className="text-[9px] font-bold text-slate-500">Tenants</p>
+                                </div>
                             </div>
-                            <div className="rounded-xl py-1.5 bg-blue-50">
-                                <p className="text-xs font-black text-blue-700">{totalUnitsCount}</p>
-                                <p className="text-[9px] font-bold text-slate-500">Units</p>
+                        </div>
+                    </div>
+
+                    <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col justify-between">
+                        <div
+                            className="flex items-center justify-between px-4 py-3 text-white"
+                            style={{ background: 'linear-gradient(115deg, #1d4ed8 0%, #0f172a 70%, #059669 100%)' }}
+                        >
+                            <div>
+                                <p className="text-xs font-black tracking-tight text-white">Unit Occupancy</p>
+                                <p className="text-[10px] text-blue-100/80 font-medium">Portfolio capacity</p>
                             </div>
-                            <div className="rounded-xl py-1.5 bg-amber-50">
-                                <p className="text-xs font-black text-amber-700">{activeTenantsCount}</p>
-                                <p className="text-[9px] font-bold text-slate-500">Tenants</p>
+                            <Link
+                                href="/dashboard/units"
+                                className="px-2.5 py-1 rounded-full text-[10.5px] font-black bg-white/15 hover:bg-white/25 text-white border border-white/20 inline-flex items-center gap-0.5 transition"
+                            >
+                                Units <LuChevronRight size={10} />
+                            </Link>
+                        </div>
+
+                        <div className="p-4 flex-1 flex flex-col items-center justify-between gap-2">
+                            <div className="relative w-28 h-28 flex items-center justify-center">
+                                <svg viewBox="0 0 100 100" className="w-28 h-28 -rotate-90">
+                                    <defs>
+                                        <linearGradient id="occGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                                            <stop offset="0%" stopColor="#10b981" />
+                                            <stop offset="100%" stopColor="#2563eb" />
+                                        </linearGradient>
+                                    </defs>
+                                    <circle cx="50" cy="50" r="40" fill="none" stroke="#e2e8f0" strokeWidth="10" />
+                                    <circle
+                                        cx="50"
+                                        cy="50"
+                                        r="40"
+                                        fill="none"
+                                        stroke="url(#occGrad)"
+                                        strokeWidth="10"
+                                        strokeDasharray={`${Math.round((occupancyRate / 100) * 251.2)} 251.2`}
+                                        strokeLinecap="round"
+                                    />
+                                </svg>
+                                <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                                    <span className="text-xl font-black text-slate-900 leading-none">{occupancyRate}%</span>
+                                    <span className="text-[9.5px] font-bold text-slate-400 uppercase mt-1">Occupied</span>
+                                </div>
+                            </div>
+
+                            <div className="w-full space-y-1.5 text-[11px]">
+                                <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-emerald-50/80 border border-emerald-100">
+                                    <span className="font-bold text-emerald-800">Active Occupied</span>
+                                    <b className="font-black text-emerald-700">{activeTenantsCount} units</b>
+                                </div>
+                                <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-rose-50/80 border border-rose-100">
+                                    <span className="font-bold text-rose-800">Vacant Opportunity</span>
+                                    <b className="font-black text-rose-700">{vacantUnitsCount} ({fmtShort(dailyVacancyLoss)}/d)</b>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -1456,19 +1739,26 @@ export default function DashboardPage() {
 
             {/* CHART.JS DEEP VISUAL ANALYTICS HUB */}
             {(activeTab === 'overview' || activeTab === 'finance') && (
-                <div className="bg-white/90 backdrop-blur-xl rounded-[22px] border border-white/95 shadow-[0_4px_24px_rgba(20,50,120,0.06)] overflow-hidden">
-                    <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-100 flex-wrap gap-3">
-                        <div>
-                            <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
-                                <LuChartPie size={16} className="text-blue-600" />
-                                <span>12-Month Visual Analytical Trajectory</span>
-                            </h2>
-                            <p className="text-xs text-slate-400 mt-0.5">
-                                Historical invoicing vs collections, payment channels, and 5-pillar portfolio radar
-                            </p>
+                <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden">
+                    <div
+                        className="flex items-center justify-between px-5 py-4 text-white flex-wrap gap-3"
+                        style={{ background: 'linear-gradient(115deg, #071b45 0%, #1d4ed8 60%, #059669 100%)' }}
+                    >
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 text-emerald-300 flex items-center justify-center shrink-0">
+                                <LuChartLine size={19} />
+                            </div>
+                            <div>
+                                <h2 className="text-sm font-black tracking-tight text-white">
+                                    12-Month Visual Analytical Trajectory
+                                </h2>
+                                <p className="text-[11px] text-blue-100/90 font-medium">
+                                    Historical invoicing vs collections, payment channels, and 5-pillar portfolio radar
+                                </p>
+                            </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 bg-[#f1f6fd] p-1 rounded-2xl border border-slate-200/80">
+                        <div className="flex items-center gap-1 bg-white/15 backdrop-blur-md p-1 rounded-2xl border border-white/20 flex-wrap">
                             {[
                                 { key: 'revenue', label: 'Invoiced vs Collected' },
                                 { key: 'cashmpesa', label: 'Cash vs KCB STK' },
@@ -1479,10 +1769,10 @@ export default function DashboardPage() {
                                     key={tab.key}
                                     type="button"
                                     onClick={() => setChartTab(tab.key as any)}
-                                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                                    className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-all ${
                                         chartTab === tab.key
-                                            ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm'
-                                            : 'text-slate-600 hover:text-slate-900'
+                                            ? 'bg-white text-[#071b45] shadow-md'
+                                            : 'text-white/85 hover:text-white hover:bg-white/10'
                                     }`}
                                 >
                                     {tab.label}
@@ -1491,15 +1781,43 @@ export default function DashboardPage() {
                         </div>
                     </div>
 
+                    {/* 4-KPI Trajectory Ribbon Strip */}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 px-5 pt-4">
+                        <div className="rounded-2xl p-3 bg-gradient-to-br from-blue-50 to-indigo-50/70 border border-blue-200/80">
+                            <p className="text-[10px] font-black uppercase tracking-wider text-blue-700">12-Mo Billed</p>
+                            <p className="text-sm font-black font-mono text-slate-900 mt-0.5">{fmtKES(total12MoBilled)}</p>
+                        </div>
+                        <div className="rounded-2xl p-3 bg-gradient-to-br from-emerald-50 to-teal-50/70 border border-emerald-200/80">
+                            <p className="text-[10px] font-black uppercase tracking-wider text-emerald-700">12-Mo Collected</p>
+                            <p className="text-sm font-black font-mono text-emerald-700 mt-0.5">{fmtKES(total12MoCollected)}</p>
+                        </div>
+                        <div className="rounded-2xl p-3 bg-gradient-to-br from-violet-50 to-purple-50/70 border border-violet-200/80">
+                            <p className="text-[10px] font-black uppercase tracking-wider text-violet-700">Avg Recovery Rate</p>
+                            <p className="text-sm font-black font-mono text-violet-700 mt-0.5">{avg12MoRate}% Monthly Avg</p>
+                        </div>
+                        <div className="rounded-2xl p-3 bg-gradient-to-br from-amber-50 to-orange-50/70 border border-amber-200/80">
+                            <p className="text-[10px] font-black uppercase tracking-wider text-amber-800">Peak Month</p>
+                            <p className="text-sm font-black font-mono text-slate-900 mt-0.5 truncate">
+                                {peak12Mo ? `${peak12Mo.label} · ${fmtShort(peak12Mo.collected)}` : '—'}
+                            </p>
+                        </div>
+                    </div>
+
                     <div className="p-5">
-                        <div style={{ height: 300 }}>
+                        <div className="rounded-2xl bg-[#f8fbff] border border-slate-200/70 p-4" style={{ height: 320 }}>
                             {chartTab === 'revenue' && (
                                 <Line
                                     data={revenueLineData}
                                     options={{
                                         responsive: true,
                                         maintainAspectRatio: false,
-                                        plugins: { legend: { position: 'top' }, tooltip: commonTooltip },
+                                        plugins: {
+                                            legend: {
+                                                position: 'top',
+                                                labels: { usePointStyle: true, pointStyle: 'circle', font: { size: 11, weight: 'bold' as const } },
+                                            },
+                                            tooltip: commonTooltip,
+                                        },
                                         scales: commonScales,
                                     }}
                                 />
@@ -1510,7 +1828,13 @@ export default function DashboardPage() {
                                     options={{
                                         responsive: true,
                                         maintainAspectRatio: false,
-                                        plugins: { legend: { position: 'top' }, tooltip: commonTooltip },
+                                        plugins: {
+                                            legend: {
+                                                position: 'top',
+                                                labels: { usePointStyle: true, pointStyle: 'circle', font: { size: 11, weight: 'bold' as const } },
+                                            },
+                                            tooltip: commonTooltip,
+                                        },
                                         scales: {
                                             ...commonScales,
                                             x: { ...commonScales.x, stacked: true },
@@ -1525,20 +1849,27 @@ export default function DashboardPage() {
                                     options={{
                                         responsive: true,
                                         maintainAspectRatio: false,
-                                        plugins: { legend: { position: 'top' }, tooltip: commonTooltip },
+                                        plugins: {
+                                            legend: {
+                                                position: 'top',
+                                                labels: { usePointStyle: true, pointStyle: 'circle', font: { size: 11, weight: 'bold' as const } },
+                                            },
+                                            tooltip: commonTooltip,
+                                        },
                                         scales: {
                                             y: {
                                                 beginAtZero: true,
                                                 max: 100,
-                                                ticks: { callback: (v: any) => `${v}%`, font: { size: 11 }, color: '#64748b' },
+                                                grid: { color: 'rgba(148, 163, 184, 0.16)' },
+                                                ticks: { callback: (v: any) => `${v}%`, font: { size: 11, weight: 'bold' as const }, color: '#64748b' },
                                             },
                                             y1: {
                                                 position: 'right' as const,
                                                 beginAtZero: true,
                                                 grid: { display: false },
-                                                ticks: { callback: (v: any) => `${(v / 1000).toFixed(0)}K`, font: { size: 11 }, color: '#64748b' },
+                                                ticks: { callback: (v: any) => `${(v / 1000).toFixed(0)}K`, font: { size: 11, weight: 'bold' as const }, color: '#64748b' },
                                             },
-                                            x: { grid: { display: false }, ticks: { font: { size: 11 }, color: '#64748b' } },
+                                            x: { grid: { display: false }, ticks: { font: { size: 11, weight: 'bold' as const }, color: '#64748b' } },
                                         },
                                     }}
                                 />
@@ -1559,124 +1890,159 @@ export default function DashboardPage() {
                 </div>
             )}
 
-            {/* PROPERTY PORTFOLIO MATRIX */}
+            {/* PROPERTY PORTFOLIO MATRIX (10 / PAGE PAGINATED) */}
             {(activeTab === 'overview' || activeTab === 'finance') && (
-                <div className="bg-white/90 backdrop-blur-xl rounded-[22px] border border-white/95 shadow-[0_4px_24px_rgba(20,50,120,0.06)] p-4 sm:p-5">
-                    <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-                        <div className="flex items-center gap-2.5">
-                            <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                                <LuMapPin size={16} />
+                <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden">
+                    <div
+                        className="flex items-center justify-between px-5 py-4 text-white flex-wrap gap-2"
+                        style={{ background: 'linear-gradient(115deg, #071b45 0%, #0f172a 55%, #059669 100%)' }}
+                    >
+                        <div className="flex items-center gap-3">
+                            <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center">
+                                <LuMapPin size={17} />
                             </div>
                             <div>
-                                <h3 className="text-sm font-black text-slate-900">Property Portfolio Performance Matrix</h3>
-                                <p className="text-xs text-slate-400">
-                                    Live occupancy, current-month rent expectations, realized collections, and arrears per estate
+                                <h3 className="text-sm font-black text-white">Property Portfolio Performance Matrix</h3>
+                                <p className="text-[11px] text-blue-100/90 font-medium">
+                                    Live occupancy, current-month rent expectations, realized collections &amp; arrears ({estateSummaries.length} estates)
                                 </p>
                             </div>
                         </div>
                         <button
                             type="button"
                             onClick={() => router.push('/dashboard/locations')}
-                            className="text-xs font-bold text-blue-600 hover:text-blue-800 transition"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-black bg-white/15 hover:bg-white/25 text-white border border-white/25 transition"
                         >
-                            Configure Estates →
+                            <span>Configure Estates</span>
+                            <LuChevronRight size={13} />
                         </button>
                     </div>
 
                     {estateSummaries.length === 0 ? (
-                        <p className="text-xs text-slate-400 text-center py-6">No estates configured yet</p>
+                        <p className="text-xs text-slate-400 text-center py-8">No estates configured yet</p>
                     ) : (
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-xs">
-                                <thead>
-                                    <tr className="border-b border-slate-100 text-slate-400 uppercase tracking-wider text-[10px] font-extrabold bg-[#f8faff]">
-                                        <th className="text-left py-2.5 px-3">Estate / Location</th>
-                                        <th className="text-center py-2.5 px-3">Active Tenants</th>
-                                        <th className="text-right py-2.5 px-3">Billed Rent</th>
-                                        <th className="text-right py-2.5 px-3">Collected</th>
-                                        <th className="text-right py-2.5 px-3">Arrears</th>
-                                        <th className="text-center py-2.5 px-3">Rate</th>
-                                        <th className="text-center py-2.5 px-3">Scope</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {estateSummaries.map((loc) => {
-                                        const isCurrentFilter = scopedLocationId === loc.location_id;
-                                        return (
-                                            <tr key={loc.location_id} className="hover:bg-blue-50/40 transition">
-                                                <td className="py-2.5 px-3 font-bold text-slate-800">{loc.location_name}</td>
-                                                <td className="py-2.5 px-3 text-center font-semibold text-slate-600">
-                                                    {loc.occupied} tenants
-                                                </td>
-                                                <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-700">
-                                                    {fmtKES(loc.expectedRent)}
-                                                </td>
-                                                <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-600">
-                                                    {fmtKES(loc.collectedRent)}
-                                                </td>
-                                                <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-600">
-                                                    {fmtKES(loc.overdueDebt)}
-                                                </td>
-                                                <td className="py-2.5 px-3 text-center font-black text-blue-700">
-                                                    {loc.efficiency}%
-                                                </td>
-                                                <td className="py-2.5 px-3 text-center">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => scopeEstate(isCurrentFilter ? null : loc.location_id)}
-                                                        className={`px-2.5 py-1 rounded-xl text-[10px] font-bold transition ${
-                                                            isCurrentFilter
-                                                                ? 'bg-emerald-600 text-white shadow-sm'
-                                                                : 'bg-slate-100 text-slate-600 hover:bg-blue-50 hover:text-blue-700'
-                                                        }`}
-                                                    >
-                                                        {isCurrentFilter ? 'Scoped' : 'Filter Scope'}
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
+                        <>
+                            <div className="overflow-x-auto p-4">
+                                <table className="w-full text-xs">
+                                    <thead>
+                                        <tr className="border-b border-slate-100 text-slate-400 uppercase tracking-wider text-[10px] font-extrabold bg-[#f8faff]">
+                                            <th className="text-center py-2.5 px-2.5 w-10">#</th>
+                                            <th className="text-left py-2.5 px-3">Estate / Location</th>
+                                            <th className="text-center py-2.5 px-3">Active Tenants</th>
+                                            <th className="text-right py-2.5 px-3">Billed Rent</th>
+                                            <th className="text-right py-2.5 px-3">Collected</th>
+                                            <th className="text-right py-2.5 px-3">Arrears</th>
+                                            <th className="text-center py-2.5 px-3">Rate</th>
+                                            <th className="text-center py-2.5 px-3">Scope</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {paginatedEstates.map((loc, idx) => {
+                                            const isCurrentFilter = scopedLocationId === loc.location_id;
+                                            const rowNum = (estatePage - 1) * PAGE_SIZE + idx + 1;
+                                            return (
+                                                <tr key={loc.location_id} className="hover:bg-blue-50/40 transition">
+                                                    <td className="py-2.5 px-2.5 text-center">
+                                                        <span className="inline-flex w-6 h-6 rounded-full bg-slate-100 text-slate-700 font-black text-[10px] items-center justify-center">
+                                                            {rowNum}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-2.5 px-3 font-extrabold text-slate-900">{loc.location_name}</td>
+                                                    <td className="py-2.5 px-3 text-center font-semibold text-slate-600">
+                                                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold text-[10.5px]">
+                                                            {loc.occupied} tenants
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-700">
+                                                        {fmtKES(loc.expectedRent)}
+                                                    </td>
+                                                    <td className="py-2.5 px-3 text-right font-mono font-black text-emerald-600">
+                                                        {fmtKES(loc.collectedRent)}
+                                                    </td>
+                                                    <td className="py-2.5 px-3 text-right font-mono font-black text-rose-600">
+                                                        {fmtKES(loc.overdueDebt)}
+                                                    </td>
+                                                    <td className="py-2.5 px-3 text-center">
+                                                        <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-black text-[10.5px]">
+                                                            {loc.efficiency}%
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-2.5 px-3 text-center">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => scopeEstate(isCurrentFilter ? null : loc.location_id)}
+                                                            className={`px-3 py-1 rounded-full text-[10.5px] font-black transition ${
+                                                                isCurrentFilter
+                                                                    ? 'bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-sm'
+                                                                    : 'bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-600 hover:text-white'
+                                                            }`}
+                                                        >
+                                                            {isCurrentFilter ? '✓ Scoped' : 'Scope Estate'}
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                            <AuroraPagination
+                                page={estatePage}
+                                totalPages={estateTotalPages}
+                                totalItems={estateSummaries.length}
+                                pageSize={PAGE_SIZE}
+                                onPageChange={setEstatePage}
+                            />
+                        </>
                     )}
                 </div>
             )}
 
-            {/* ARREARS & STREAM SIDE-BY-SIDE CARDS */}
+            {/* ARREARS & STREAM SIDE-BY-SIDE CARDS (BOTH 10 / PAGE PAGINATED) */}
             {(activeTab === 'overview' || activeTab === 'arrears' || activeTab === 'kcb') && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
                     {/* Live Inflow Stream */}
-                    <div className="bg-white/90 backdrop-blur-xl rounded-[22px] border border-white/95 shadow-[0_4px_24px_rgba(20,50,120,0.06)] overflow-hidden">
-                        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
+                    <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col">
+                        <div
+                            className="flex items-center justify-between px-5 py-3.5 text-white"
+                            style={{ background: 'linear-gradient(115deg, #065f46 0%, #0f172a 65%, #1d4ed8 100%)' }}
+                        >
                             <div className="flex items-center gap-2.5">
-                                <div className="w-7 h-7 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                                    <LuActivity size={14} />
+                                <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center">
+                                    <LuActivity size={15} />
                                 </div>
-                                <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">
-                                    Live Inflow Activity Stream
-                                </h3>
-                                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                                <div>
+                                    <div className="flex items-center gap-2">
+                                        <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                                            Live Inflow Activity Stream
+                                        </h3>
+                                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                                    </div>
+                                    <p className="text-[10px] text-blue-100/80 font-medium">
+                                        {recentPayments.length} verified receipts · Page {streamPage}/{streamTotalPages}
+                                    </p>
+                                </div>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => router.push('/dashboard/payments')}
-                                className="text-xs font-bold text-blue-600 hover:text-blue-800"
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-black bg-white/15 hover:bg-white/25 text-white border border-white/20 transition"
                             >
-                                View All →
+                                <span>View All</span> <LuArrowRight size={11} />
                             </button>
                         </div>
 
-                        <div className="divide-y divide-slate-100 max-h-[340px] overflow-y-auto">
+                        <div className="divide-y divide-slate-100 flex-1">
                             {recentPayments.length === 0 ? (
                                 <div className="px-5 py-12 text-center text-xs text-slate-400">
                                     No recent payments recorded yet
                                 </div>
                             ) : (
-                                recentPayments.slice(0, 10).map((p: any, i: number) => {
+                                paginatedStream.map((p: any, i: number) => {
                                     const isKcb = p.payment_method === 'KCB Buni' || p.payment_method?.startsWith('KCB');
                                     const isMpesa = p.payment_method === 'M-Pesa';
                                     const isToday = p.payment_date?.startsWith(todayStr);
+                                    const rankNum = (streamPage - 1) * PAGE_SIZE + i + 1;
                                     return (
                                         <div
                                             key={p.payment_id || i}
@@ -1691,31 +2057,41 @@ export default function DashboardPage() {
                                                     router.push('/dashboard/payments');
                                                 }
                                             }}
-                                            className="flex items-center gap-3 px-5 py-3 hover:bg-blue-50/40 transition cursor-pointer"
+                                            className="flex items-center gap-3 px-4 py-2.5 hover:bg-blue-50/45 transition cursor-pointer"
                                         >
+                                            <span className="w-6 h-6 rounded-full bg-[#eef5fe] border border-blue-200 text-[10px] font-black text-blue-800 flex items-center justify-center shrink-0">
+                                                {rankNum}
+                                            </span>
                                             <div
-                                                className={`w-9 h-9 rounded-2xl flex items-center justify-center text-xs font-black text-white flex-shrink-0 shadow-sm ${
-                                                    isKcb ? 'bg-teal-500' : isMpesa ? 'bg-emerald-500' : 'bg-blue-500'
+                                                className={`w-8 h-8 rounded-xl flex items-center justify-center text-white flex-shrink-0 shadow-sm ${
+                                                    isKcb ? 'bg-gradient-to-br from-teal-500 to-cyan-600' : isMpesa ? 'bg-gradient-to-br from-emerald-500 to-green-600' : 'bg-gradient-to-br from-blue-500 to-indigo-600'
                                                 }`}
                                             >
-                                                {isKcb ? '💳' : isMpesa ? '📱' : '💵'}
+                                                {isKcb ? <LuCreditCard size={14} /> : isMpesa ? <LuSmartphone size={14} /> : <LuWallet size={14} />}
                                             </div>
                                             <div className="flex-1 min-w-0">
-                                                <p className="text-xs font-bold text-slate-900 truncate">
+                                                <p className="text-xs font-extrabold text-slate-900 truncate">
                                                     {p.arms_tenants?.tenant_name || 'Tenant Payment'}
                                                 </p>
-                                                <p className="text-[10px] text-slate-400 truncate">
-                                                    {p.arms_locations?.location_name || 'Estate'} · {p.payment_method}
-                                                </p>
+                                                <div className="flex items-center gap-1.5 text-[10px] text-slate-400 truncate">
+                                                    <span className="truncate">{p.arms_locations?.location_name || 'Estate'} · {p.payment_method}</span>
+                                                    {p.mpesa_receipt && (
+                                                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-mono font-bold text-[9px] border border-emerald-200/80">
+                                                            {p.mpesa_receipt}
+                                                        </span>
+                                                    )}
+                                                </div>
                                             </div>
                                             <div className="text-right flex-shrink-0">
                                                 <p className="text-xs font-black text-emerald-600 font-mono">
                                                     {fmtKES(p.amount)}
                                                 </p>
-                                                <p className="text-[10px] text-slate-400">{timeAgo(p.payment_date)}</p>
+                                                <p className="text-[10px] text-slate-400 inline-flex items-center gap-1 justify-end">
+                                                    <LuClock size={9} /> {timeAgo(p.payment_date)}
+                                                </p>
                                             </div>
                                             {isToday && (
-                                                <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 flex-shrink-0">
+                                                <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200 flex-shrink-0">
                                                     TODAY
                                                 </span>
                                             )}
@@ -1724,53 +2100,71 @@ export default function DashboardPage() {
                                 })
                             )}
                         </div>
+                        <AuroraPagination
+                            page={streamPage}
+                            totalPages={streamTotalPages}
+                            totalItems={recentPayments.length}
+                            pageSize={PAGE_SIZE}
+                            onPageChange={setStreamPage}
+                        />
                     </div>
 
-                    {/* Top Overdue Watchlist */}
-                    <div className="bg-white/90 backdrop-blur-xl rounded-[22px] border border-white/95 shadow-[0_4px_24px_rgba(20,50,120,0.06)] overflow-hidden">
-                        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
+                    {/* High-Exposure Debt Watchlist */}
+                    <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col">
+                        <div
+                            className="flex items-center justify-between px-5 py-3.5 text-white"
+                            style={{ background: 'linear-gradient(115deg, #9f1239 0%, #0f172a 65%, #1d4ed8 100%)' }}
+                        >
                             <div className="flex items-center gap-2.5">
-                                <div className="w-7 h-7 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
-                                    <LuTriangleAlert size={14} />
+                                <div className="w-8 h-8 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-300 flex items-center justify-center">
+                                    <LuTriangleAlert size={15} />
                                 </div>
-                                <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">
-                                    High-Exposure Debt Watchlist
-                                </h3>
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">
-                                    Top {top5Overdue.length}
-                                </span>
+                                <div>
+                                    <div className="flex items-center gap-2">
+                                        <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                                            High-Exposure Debt Watchlist
+                                        </h3>
+                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500/25 border border-rose-300/40 text-rose-100">
+                                            {filteredOverdue.length} Debtors
+                                        </span>
+                                    </div>
+                                    <p className="text-[10px] text-blue-100/80 font-medium">
+                                        Sorted highest exposure first · Page {overduePage}/{overdueTotalPages}
+                                    </p>
+                                </div>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => router.push('/dashboard/unpaid')}
-                                className="text-xs font-bold text-rose-600 hover:text-rose-800"
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-black bg-white/15 hover:bg-white/25 text-white border border-white/20 transition"
                             >
-                                View All Unpaid →
+                                <span>Unpaid Console</span> <LuArrowRight size={11} />
                             </button>
                         </div>
 
-                        <div className="divide-y divide-slate-100 max-h-[340px] overflow-y-auto">
-                            {top5Overdue.length === 0 ? (
+                        <div className="divide-y divide-slate-100 flex-1">
+                            {filteredOverdue.length === 0 ? (
                                 <div className="px-5 py-12 text-center text-xs text-slate-400">
                                     🏆 No overdue balances found in this scope!
                                 </div>
                             ) : (
-                                top5Overdue.map((t: any, i: number) => {
+                                paginatedOverdue.map((t: any, i: number) => {
                                     const months = t.monthsOwed || 0;
                                     const urg = urgencyStyle(months);
+                                    const rankNum = (overduePage - 1) * PAGE_SIZE + i + 1;
                                     return (
-                                        <div key={t.tenant_id} className="flex items-center gap-3 px-5 py-3 hover:bg-rose-50/30 transition">
+                                        <div key={t.tenant_id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-rose-50/30 transition">
                                             <div
-                                                className="w-6 h-6 rounded-xl flex items-center justify-center text-[10px] font-black text-white flex-shrink-0 shadow-sm"
+                                                className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black text-white flex-shrink-0 shadow-sm"
                                                 style={{
-                                                    background: i === 0 ? '#e11d48' : i === 1 ? '#ea580c' : '#f59e0b',
+                                                    background: rankNum <= 3 ? '#e11d48' : rankNum <= 7 ? '#ea580c' : '#d97706',
                                                 }}
                                             >
-                                                {i + 1}
+                                                {rankNum}
                                             </div>
                                             <div className={`w-2 h-2 rounded-full flex-shrink-0 ${urg.dot}`} />
                                             <div className="flex-1 min-w-0">
-                                                <p className="text-xs font-bold text-slate-900 truncate">{t.tenant_name}</p>
+                                                <p className="text-xs font-extrabold text-slate-900 truncate">{t.tenant_name}</p>
                                                 <p className="text-[10px] text-slate-400 truncate">
                                                     {t.arms_units?.unit_name || '-'} · {t.arms_locations?.location_name || '-'}
                                                 </p>
@@ -1787,7 +2181,7 @@ export default function DashboardPage() {
                                                 {t.phone && (
                                                     <a
                                                         href={`tel:${t.phone}`}
-                                                        className="w-7 h-7 rounded-xl flex items-center justify-center bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 transition"
+                                                        className="w-7 h-7 rounded-full flex items-center justify-center bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 transition"
                                                         title={`Call ${t.tenant_name}`}
                                                     >
                                                         <LuPhone size={11} />
@@ -1796,7 +2190,7 @@ export default function DashboardPage() {
                                                 <button
                                                     type="button"
                                                     onClick={() => router.push('/dashboard/sms')}
-                                                    className="w-7 h-7 rounded-xl flex items-center justify-center bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200 transition"
+                                                    className="w-7 h-7 rounded-full flex items-center justify-center bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200 transition"
                                                     title={`Send SMS to ${t.tenant_name}`}
                                                 >
                                                     <LuMessageSquare size={11} />
@@ -1807,122 +2201,208 @@ export default function DashboardPage() {
                                 })
                             )}
                         </div>
+                        <AuroraPagination
+                            page={overduePage}
+                            totalPages={overdueTotalPages}
+                            totalItems={filteredOverdue.length}
+                            pageSize={PAGE_SIZE}
+                            onPageChange={setOverduePage}
+                        />
                     </div>
                 </div>
             )}
 
-            {/* ARREARS BRACKETS HISTOGRAM + INSTANT BALANCE TERMINAL */}
+            {/* ARREARS BRACKETS HISTOGRAM + INSTANT BALANCE VERIFICATION TERMINAL (10 / PAGE) */}
             {(activeTab === 'overview' || activeTab === 'arrears') && (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
-                    <div className="bg-white/90 backdrop-blur-xl rounded-[22px] border border-white/95 shadow-[0_4px_24px_rgba(20,50,120,0.06)] p-4 sm:p-5">
-                        <div className="flex items-center justify-between mb-3">
-                            <span className="text-xs font-black uppercase tracking-wider text-slate-500">
-                                Arrears Aging Brackets
-                            </span>
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
-                                {filteredOverdue.length} in Debt
+                    <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col">
+                        <div
+                            className="flex items-center justify-between px-4 py-3.5 text-white"
+                            style={{ background: 'linear-gradient(115deg, #be123c 0%, #0f172a 70%, #1d4ed8 100%)' }}
+                        >
+                            <div className="flex items-center gap-2">
+                                <span className="w-7 h-7 rounded-lg bg-rose-500/25 border border-rose-300/30 text-rose-200 flex items-center justify-center">
+                                    <LuChartPie size={14} />
+                                </span>
+                                <span className="text-xs font-black uppercase tracking-wider">Arrears Brackets</span>
+                            </div>
+                            <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-white">
+                                {filteredOverdue.length} Debtors
                             </span>
                         </div>
-                        <div style={{ height: 190 }}>
-                            <Bar
-                                data={arrearsHistData}
-                                options={{
-                                    responsive: true,
-                                    maintainAspectRatio: false,
-                                    plugins: { legend: { display: false } },
-                                    scales: {
-                                        y: { beginAtZero: true, ticks: { stepSize: 1 } },
-                                        x: { grid: { display: false } },
-                                    },
-                                }}
-                            />
+                        <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                            <div className="rounded-2xl bg-[#f8fbff] border border-slate-200/70 p-3" style={{ height: 210 }}>
+                                <Bar
+                                    data={arrearsHistData}
+                                    options={{
+                                        responsive: true,
+                                        maintainAspectRatio: false,
+                                        plugins: { legend: { display: false } },
+                                        scales: {
+                                            y: { beginAtZero: true, grid: { color: 'rgba(148,163,184,0.16)' }, ticks: { stepSize: 1, font: { size: 10, weight: 'bold' as const } } },
+                                            x: { grid: { display: false }, ticks: { font: { size: 10, weight: 'bold' as const } } },
+                                        },
+                                    }}
+                                />
+                            </div>
+                            <div className="grid grid-cols-2 gap-2 text-[10.5px]">
+                                {arrearsBrackets.map((br, bi) => (
+                                    <div key={br.label} className="rounded-xl px-2.5 py-1.5 bg-[#f8faff] border border-slate-200/80 flex items-center justify-between">
+                                        <span className="font-bold text-slate-600">{br.label}</span>
+                                        <span className={`font-black px-1.5 py-0.5 rounded-full text-[10px] ${
+                                            bi === 0 ? 'bg-emerald-50 text-emerald-700' : bi === 1 ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'
+                                        }`}>
+                                            {br.count}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
                         </div>
                     </div>
 
-                    <div className="lg:col-span-2 bg-white/90 backdrop-blur-xl rounded-[22px] border border-white/95 shadow-[0_4px_24px_rgba(20,50,120,0.06)] p-4 sm:p-5">
-                        <div className="flex items-center justify-between mb-3">
-                            <div className="flex items-center gap-2">
-                                <LuZap size={15} className="text-amber-500" />
-                                <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">
-                                    Instant Balance Verification Terminal
-                                </h3>
+                    <div className="lg:col-span-2 bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col">
+                        <div
+                            className="flex items-center justify-between px-5 py-3.5 text-white flex-wrap gap-2"
+                            style={{ background: 'linear-gradient(115deg, #071b45 0%, #1d4ed8 55%, #059669 100%)' }}
+                        >
+                            <div className="flex items-center gap-2.5">
+                                <span className="w-8 h-8 rounded-xl bg-amber-400/20 border border-amber-300/40 text-amber-300 flex items-center justify-center">
+                                    <LuZap size={15} />
+                                </span>
+                                <div>
+                                    <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                                        Instant Balance Verification Terminal
+                                    </h3>
+                                    <p className="text-[10px] text-blue-100/80 font-medium">
+                                        {miniResults.length} matching tenant folio{miniResults.length === 1 ? '' : 's'} · 10 per page
+                                    </p>
+                                </div>
                             </div>
-                            <span className="text-[10px] font-bold text-slate-400">Live Lookup</span>
-                        </div>
 
-                        <div className="relative mb-3">
-                            <LuSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-                            <input
-                                type="text"
-                                value={miniSearch}
-                                onChange={(e) => setMiniSearch(e.target.value)}
-                                placeholder="Type tenant name, phone, or room number for instant verification..."
-                                className="w-full pl-9 pr-4 py-2.5 bg-[#f8faff] border border-slate-200 rounded-2xl text-xs text-slate-700 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-amber-400 focus:ring-2 focus:ring-amber-100"
-                            />
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-[150px] overflow-y-auto">
-                            {miniSearch.trim() === '' ? (
-                                <p className="col-span-full text-[11px] text-slate-400 text-center py-6">
-                                    Type any tenant name, unit, or phone number above
-                                </p>
-                            ) : miniResults.length === 0 ? (
-                                <p className="col-span-full text-[11px] text-slate-400 text-center py-6">
-                                    No matching tenants found
-                                </p>
-                            ) : (
-                                miniResults.map((t: any) => (
-                                    <div
-                                        key={t.tenant_id}
-                                        onClick={() => router.push('/dashboard/tenants')}
-                                        className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[#f8faff] hover:bg-amber-50/80 transition cursor-pointer border border-slate-200/70 hover:border-amber-300"
+                            <div className="flex items-center gap-1 bg-white/15 p-1 rounded-full border border-white/20">
+                                {[
+                                    { key: 'all', label: 'All Active' },
+                                    { key: 'debt', label: 'Due Balance' },
+                                    { key: 'paid', label: 'Paid Up' },
+                                ].map((f) => (
+                                    <button
+                                        key={f.key}
+                                        type="button"
+                                        onClick={() => setMiniFilter(f.key as 'all' | 'debt' | 'paid')}
+                                        className={`px-3 py-1 rounded-full text-[10.5px] font-black transition ${
+                                            miniFilter === f.key
+                                                ? 'bg-white text-[#071b45] shadow-sm'
+                                                : 'text-white/85 hover:bg-white/10'
+                                        }`}
                                     >
-                                        <div
-                                            className="w-7 h-7 rounded-xl flex items-center justify-center text-[10px] font-black text-white flex-shrink-0"
-                                            style={{ background: 'linear-gradient(135deg, #f59e0b, #d97706)' }}
-                                        >
-                                            {t.tenant_name?.charAt(0)?.toUpperCase()}
-                                        </div>
-                                        <div className="flex-1 min-w-0">
-                                            <p className="text-xs font-bold text-slate-800 truncate">{t.tenant_name}</p>
-                                            <p className="text-[10px] text-slate-400 truncate">
-                                                {t.arms_units?.unit_name || '-'} · {t.phone || 'No phone'}
-                                            </p>
-                                        </div>
-                                        <p
-                                            className={`text-xs font-black font-mono shrink-0 ${
-                                                (t.balance || 0) > 0 ? 'text-rose-600' : 'text-emerald-600'
-                                            }`}
-                                        >
-                                            {(t.balance || 0) > 0 ? fmtKES(t.balance) : '✅ Paid'}
-                                        </p>
-                                    </div>
-                                ))
-                            )}
+                                        {f.label}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
+
+                        <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                            <div className="relative">
+                                <LuSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-blue-500" size={14} />
+                                <input
+                                    type="text"
+                                    value={miniSearch}
+                                    onChange={(e) => setMiniSearch(e.target.value)}
+                                    placeholder="Type tenant name, phone number, unit, or estate for instant verification..."
+                                    className="w-full pl-9 pr-8 py-2.5 bg-[#f8faff] border border-blue-200/80 rounded-2xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                                />
+                                {miniSearch && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setMiniSearch('')}
+                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                                    >
+                                        <LuX size={13} />
+                                    </button>
+                                )}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 flex-1">
+                                {paginatedMiniResults.length === 0 ? (
+                                    <p className="col-span-full text-xs text-slate-400 text-center py-8">
+                                        No matching tenants found in this filter
+                                    </p>
+                                ) : (
+                                    paginatedMiniResults.map((t: any, idx: number) => {
+                                        const bal = t.balance || 0;
+                                        const rankNum = (miniPage - 1) * PAGE_SIZE + idx + 1;
+                                        return (
+                                            <div
+                                                key={t.tenant_id}
+                                                onClick={() => router.push('/dashboard/tenants')}
+                                                className="relative overflow-hidden flex items-center gap-2.5 p-2.5 pl-3.5 rounded-2xl bg-white border border-emerald-200/80 hover:border-blue-400 hover:shadow-md transition cursor-pointer"
+                                            >
+                                                <div
+                                                    className="absolute left-0 top-0 bottom-0 w-1"
+                                                    style={{
+                                                        background: bal > 0
+                                                            ? 'linear-gradient(180deg, #e11d48 0%, #f59e0b 100%)'
+                                                            : 'linear-gradient(180deg, #10b981 0%, #2563eb 100%)',
+                                                    }}
+                                                />
+                                                <span className="w-6 h-6 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-black text-slate-700 flex items-center justify-center shrink-0">
+                                                    {rankNum}
+                                                </span>
+                                                <div className="flex-1 min-w-0">
+                                                    <p className="text-xs font-extrabold text-slate-900 truncate">{t.tenant_name}</p>
+                                                    <p className="text-[10px] text-slate-400 truncate">
+                                                        {t.arms_units?.unit_name || '-'} · {t.arms_locations?.location_name || t.phone || 'Verified'}
+                                                    </p>
+                                                </div>
+                                                <span
+                                                    className={`px-2.5 py-1 rounded-full text-[11px] font-black font-mono shrink-0 ${
+                                                        bal > 0
+                                                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                    }`}
+                                                >
+                                                    {bal > 0 ? fmtKES(bal) : 'Paid Up'}
+                                                </span>
+                                            </div>
+                                        );
+                                    })
+                                )}
+                            </div>
+                        </div>
+
+                        <AuroraPagination
+                            page={miniPage}
+                            totalPages={miniTotalPages}
+                            totalItems={miniResults.length}
+                            pageSize={PAGE_SIZE}
+                            onPageChange={setMiniPage}
+                        />
                     </div>
                 </div>
             )}
 
-            {/* MASTER BILLING LEDGER */}
+            {/* MASTER BILLING LEDGER (10 / PAGE PAGINATED) */}
             {(activeTab === 'overview' || activeTab === 'billing') && (
-                <div className="bg-white/90 backdrop-blur-xl rounded-[22px] border border-white/95 shadow-[0_4px_24px_rgba(20,50,120,0.06)] overflow-hidden">
-                    <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 flex-wrap gap-3">
+                <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden">
+                    <div
+                        className="flex items-center justify-between px-5 py-4 text-white flex-wrap gap-3"
+                        style={{ background: 'linear-gradient(115deg, #071b45 0%, #1d4ed8 58%, #059669 100%)' }}
+                    >
                         <div className="flex items-center gap-3">
-                            <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                                <LuCalendar size={16} />
+                            <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/25 text-blue-200 flex items-center justify-center">
+                                <LuCalendar size={17} />
                             </div>
                             <div>
-                                <h2 className="text-sm font-black text-slate-900">
+                                <h2 className="text-sm font-black text-white">
                                     {now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })} — Master Billing Ledger
                                 </h2>
-                                <p className="text-[11px] text-slate-400">
-                                    Showing {filteredGridItems.length} billing folios in scope
+                                <p className="text-[11px] text-blue-100/85 font-medium">
+                                    {filteredGridItems.length} billing folios in scope · 10 rows per page
                                 </p>
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 bg-[#f1f6fd] p-1 rounded-2xl border border-slate-200/80">
+                        <div className="flex items-center gap-1 bg-white/15 backdrop-blur-md p-1 rounded-2xl border border-white/20">
                             {[
                                 {
                                     key: 'all',
@@ -1938,14 +2418,14 @@ export default function DashboardPage() {
                                         setGridTab(tab.key as any);
                                         setGridPage(1);
                                     }}
-                                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                                    className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all ${
                                         gridTab === tab.key
                                             ? tab.key === 'paid'
-                                                ? 'bg-emerald-600 text-white shadow-sm'
+                                                ? 'bg-emerald-500 text-white shadow-sm'
                                                 : tab.key === 'unpaid'
-                                                  ? 'bg-rose-600 text-white shadow-sm'
-                                                  : 'bg-blue-600 text-white shadow-sm'
-                                            : 'text-slate-600 hover:text-slate-900'
+                                                  ? 'bg-rose-500 text-white shadow-sm'
+                                                  : 'bg-white text-[#071b45] shadow-sm'
+                                            : 'text-white/85 hover:text-white hover:bg-white/10'
                                     }`}
                                 >
                                     {tab.label}
@@ -1964,7 +2444,8 @@ export default function DashboardPage() {
                         ) : (
                             <table className="w-full text-xs">
                                 <thead>
-                                    <tr className="border-b border-slate-100 text-slate-400 uppercase tracking-wider text-[10px] font-extrabold">
+                                    <tr className="border-b border-slate-100 bg-[#f8faff] text-slate-400 uppercase tracking-wider text-[10px] font-extrabold">
+                                        <th className="text-center py-2.5 px-2.5 w-10">#</th>
                                         <th className="text-left py-2.5 px-3">Tenant Folio</th>
                                         <th className="text-left py-2.5 px-3">Unit</th>
                                         <th className="text-left py-2.5 px-3">Estate</th>
@@ -1976,11 +2457,17 @@ export default function DashboardPage() {
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100">
-                                    {paginatedGridItems.map((b: any) => {
+                                    {paginatedGridItems.map((b: any, idx: number) => {
                                         const isPaid = b.status === 'Paid';
                                         const isPartial = b.status === 'Partial';
+                                        const rowNum = (gridPage - 1) * PAGE_SIZE + idx + 1;
                                         return (
                                             <tr key={b.billing_id} className="hover:bg-blue-50/40 transition group">
+                                                <td className="py-2.5 px-2.5 text-center">
+                                                    <span className="inline-flex w-6 h-6 rounded-full bg-slate-100 text-slate-700 font-black text-[10px] items-center justify-center">
+                                                        {rowNum}
+                                                    </span>
+                                                </td>
                                                 <td className="py-2.5 px-3 font-semibold text-slate-800">
                                                     <div className="flex items-center gap-2.5">
                                                         <div
@@ -1990,7 +2477,7 @@ export default function DashboardPage() {
                                                             {b.arms_tenants?.tenant_name?.charAt(0)?.toUpperCase()}
                                                         </div>
                                                         <div>
-                                                            <p className="font-bold text-slate-900">
+                                                            <p className="font-extrabold text-slate-900">
                                                                 {b.arms_tenants?.tenant_name || 'Tenant'}
                                                             </p>
                                                             <p className="text-[10px] text-slate-400 font-mono">
@@ -2032,7 +2519,7 @@ export default function DashboardPage() {
                                                         {b.arms_tenants?.phone && (
                                                             <a
                                                                 href={`tel:${b.arms_tenants?.phone}`}
-                                                                className="w-7 h-7 rounded-xl flex items-center justify-center bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200"
+                                                                className="w-7 h-7 rounded-full flex items-center justify-center bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200"
                                                                 title="Call Tenant"
                                                             >
                                                                 <LuPhone size={11} />
@@ -2041,7 +2528,7 @@ export default function DashboardPage() {
                                                         <button
                                                             type="button"
                                                             onClick={() => router.push('/dashboard/billing')}
-                                                            className="w-7 h-7 rounded-xl flex items-center justify-center bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200"
+                                                            className="w-7 h-7 rounded-full flex items-center justify-center bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200"
                                                             title="Open Billing Folio"
                                                         >
                                                             <LuEye size={11} />
@@ -2056,111 +2543,117 @@ export default function DashboardPage() {
                         )}
                     </div>
 
-                    <div className="px-5 py-3 bg-[#f8faff] border-t border-slate-100 flex items-center justify-between flex-wrap gap-3 text-xs">
-                        <div className="flex items-center gap-4 text-slate-600">
-                            <span>
-                                Due: <b className="text-rose-600 font-mono">{fmtKES(totalGridDue)}</b>
-                            </span>
-                            <span>·</span>
-                            <span>
-                                Paid: <b className="text-emerald-600 font-mono">{fmtKES(totalGridPaid)}</b>
-                            </span>
-                        </div>
-                        {totalPages > 1 && (
-                            <div className="flex items-center gap-2">
-                                <button
-                                    type="button"
-                                    disabled={gridPage <= 1}
-                                    onClick={() => setGridPage((p) => Math.max(p - 1, 1))}
-                                    className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 disabled:opacity-40"
-                                >
-                                    <LuChevronLeft size={13} />
-                                </button>
-                                <span className="font-bold text-slate-700">
-                                    Page {gridPage} / {totalPages}
+                    <AuroraPagination
+                        page={gridPage}
+                        totalPages={totalPages}
+                        totalItems={filteredGridItems.length}
+                        pageSize={PAGE_SIZE}
+                        onPageChange={setGridPage}
+                        summaryLeft={
+                            <div className="flex items-center gap-3">
+                                <span>
+                                    Due: <b className="text-rose-600 font-mono">{fmtKES(totalGridDue)}</b>
                                 </span>
-                                <button
-                                    type="button"
-                                    disabled={gridPage >= totalPages}
-                                    onClick={() => setGridPage((p) => Math.min(p + 1, totalPages))}
-                                    className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 disabled:opacity-40"
-                                >
-                                    <LuChevronRight size={13} />
-                                </button>
+                                <span>·</span>
+                                <span>
+                                    Paid: <b className="text-emerald-600 font-mono">{fmtKES(totalGridPaid)}</b>
+                                </span>
                             </div>
-                        )}
-                        <button
-                            type="button"
-                            onClick={() => router.push('/dashboard/billing')}
-                            className="font-bold text-blue-600 hover:text-blue-800"
-                        >
-                            Full Billing Ledger →
-                        </button>
-                    </div>
+                        }
+                        rightAction={
+                            <button
+                                type="button"
+                                onClick={() => router.push('/dashboard/billing')}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-black bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-600 hover:text-white transition"
+                            >
+                                <span>Full Billing Ledger</span>
+                                <LuArrowRight size={11} />
+                            </button>
+                        }
+                    />
                 </div>
             )}
 
-            {/* HISTORICAL ARREARS RECOVERY AUDIT TRAIL */}
+            {/* HISTORICAL ARREARS RECOVERY AUDIT TRAIL (10 / PAGE PAGINATED) */}
             {(activeTab === 'overview' || activeTab === 'arrears') && arrearsPaymentsDetail.length > 0 && (
-                <div className="bg-white/90 backdrop-blur-xl rounded-[22px] border border-white/95 shadow-[0_4px_24px_rgba(20,50,120,0.06)] overflow-hidden">
+                <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden">
                     <button
                         type="button"
                         onClick={() => setShowArrearsGrid((g) => !g)}
-                        className="w-full flex items-center justify-between px-5 py-4 border-b border-slate-100 hover:bg-slate-50 transition"
+                        className="w-full flex items-center justify-between px-5 py-4 text-white transition"
+                        style={{ background: 'linear-gradient(115deg, #065f46 0%, #0f172a 65%, #1d4ed8 100%)' }}
                     >
                         <div className="flex items-center gap-2.5">
-                            <div className="w-7 h-7 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                                <LuCircleCheck size={14} />
+                            <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center">
+                                <LuCircleCheck size={15} />
                             </div>
-                            <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">
+                            <h3 className="text-xs font-black uppercase tracking-wider text-white">
                                 Historical Arrears Recovery Ledger
                             </h3>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-white/15 border border-white/25 text-emerald-200">
                                 {arrearsPaymentsDetail.length} Cleared Records
                             </span>
                         </div>
-                        <span className="text-xs font-bold text-blue-600">
+                        <span className="px-3 py-1 rounded-full bg-white/15 text-xs font-black text-white border border-white/20">
                             {showArrearsGrid ? '▲ Hide Details' : '▼ View Recovered Arrears'}
                         </span>
                     </button>
 
                     {showArrearsGrid && (
-                        <div className="p-4 overflow-x-auto">
-                            <table className="w-full text-xs">
-                                <thead>
-                                    <tr className="border-b border-slate-100 bg-[#f8faff] text-slate-400 uppercase tracking-wider text-[10px] font-extrabold">
-                                        <th className="text-left py-2.5 px-4">Tenant Name</th>
-                                        <th className="text-left py-2.5 px-4">Date</th>
-                                        <th className="text-right py-2.5 px-4">Total Paid</th>
-                                        <th className="text-right py-2.5 px-4">Arrears Cleared</th>
-                                        <th className="text-center py-2.5 px-4">Channel</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {arrearsPaymentsDetail.slice(0, 20).map((p: any) => (
-                                        <tr key={p.payment_id} className="hover:bg-slate-50 transition">
-                                            <td className="py-2.5 px-4 font-bold text-slate-800">
-                                                {p.arms_tenants?.tenant_name || '-'}
-                                            </td>
-                                            <td className="py-2.5 px-4 text-slate-500 font-mono">
-                                                {p.payment_date?.split('T')[0] || '-'}
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-700">
-                                                {fmtKES(p.amount)}
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right font-mono font-black text-emerald-600">
-                                                {fmtKES(p.arrears_paid)}
-                                            </td>
-                                            <td className="py-2.5 px-4 text-center">
-                                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                                                    {p.payment_method}
-                                                </span>
-                                            </td>
+                        <>
+                            <div className="p-4 overflow-x-auto">
+                                <table className="w-full text-xs">
+                                    <thead>
+                                        <tr className="border-b border-slate-100 bg-[#f8faff] text-slate-400 uppercase tracking-wider text-[10px] font-extrabold">
+                                            <th className="text-center py-2.5 px-2.5 w-10">#</th>
+                                            <th className="text-left py-2.5 px-4">Tenant Name</th>
+                                            <th className="text-left py-2.5 px-4">Date</th>
+                                            <th className="text-right py-2.5 px-4">Total Paid</th>
+                                            <th className="text-right py-2.5 px-4">Arrears Cleared</th>
+                                            <th className="text-center py-2.5 px-4">Channel</th>
                                         </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {paginatedRecovery.map((p: any, idx: number) => {
+                                            const rowNum = (recoveryPage - 1) * PAGE_SIZE + idx + 1;
+                                            return (
+                                                <tr key={p.payment_id} className="hover:bg-blue-50/40 transition">
+                                                    <td className="py-2.5 px-2.5 text-center">
+                                                        <span className="inline-flex w-6 h-6 rounded-full bg-slate-100 text-slate-700 font-black text-[10px] items-center justify-center">
+                                                            {rowNum}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-2.5 px-4 font-extrabold text-slate-800">
+                                                        {p.arms_tenants?.tenant_name || '-'}
+                                                    </td>
+                                                    <td className="py-2.5 px-4 text-slate-500 font-mono">
+                                                        {p.payment_date?.split('T')[0] || '-'}
+                                                    </td>
+                                                    <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-700">
+                                                        {fmtKES(p.amount)}
+                                                    </td>
+                                                    <td className="py-2.5 px-4 text-right font-mono font-black text-emerald-600">
+                                                        {fmtKES(p.arrears_paid)}
+                                                    </td>
+                                                    <td className="py-2.5 px-4 text-center">
+                                                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                                            {p.payment_method}
+                                                        </span>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                            <AuroraPagination
+                                page={recoveryPage}
+                                totalPages={recoveryTotalPages}
+                                totalItems={arrearsPaymentsDetail.length}
+                                pageSize={PAGE_SIZE}
+                                onPageChange={setRecoveryPage}
+                            />
+                        </>
                     )}
                 </div>
             )}

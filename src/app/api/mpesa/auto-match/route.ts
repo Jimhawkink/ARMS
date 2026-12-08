@@ -5,11 +5,18 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
     try {
-        // Re-match all unmatched M-Pesa transactions
-        const { data: unmatched, error } = await supabase
+        const body = await request.json().catch(() => ({}));
+        const singleId = body?.transactionId ? Number(body.transactionId) : null;
+
+        // Re-match unmatched M-Pesa transactions (single or all)
+        let query = supabase
             .from('arms_mpesa_transactions')
             .select('*')
             .eq('matched', false);
+        if (singleId) {
+            query = query.eq('id', singleId);
+        }
+        const { data: unmatched, error } = await query;
 
         if (error) return NextResponse.json({ error: 'Failed to fetch transactions' }, { status: 500 });
         if (!unmatched || unmatched.length === 0) return NextResponse.json({ message: 'No unmatched transactions', matched: 0 });
