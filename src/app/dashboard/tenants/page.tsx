@@ -11,91 +11,47 @@ import { hashPassword } from '@/lib/password';
 import toast from 'react-hot-toast';
 import { topProgress } from '@/components/TopProgressBar';
 import {
-    FiPlus, FiEdit2, FiUserX, FiSearch, FiPhone, FiMail, FiCalendar,
-    FiHome, FiDollarSign, FiAlertTriangle, FiCheckCircle, FiRefreshCw,
-    FiX, FiSave, FiChevronLeft, FiChevronRight, FiChevronDown, FiChevronUp,
-    FiMapPin, FiUsers, FiShield, FiTrash2, FiLayers, FiDownload,
-    FiArrowUpRight, FiFileText, FiPrinter, FiCheck, FiSliders,
-    FiAward, FiActivity, FiTag, FiClock, FiHelpCircle, FiSend,
-    FiCopy, FiMessageSquare, FiTrendingUp, FiTrendingDown, FiPieChart,
-    FiBarChart2, FiCheckSquare, FiSquare, FiShare2
+    FiArrowUpRight,
+    FiChevronLeft,
+    FiChevronRight,
+    FiDownload,
+    FiFileText,
+    FiLayers,
+    FiPlus,
+    FiPrinter,
+    FiRefreshCw,
+    FiSave,
+    FiSend,
+    FiSliders,
+    FiTrash2,
+    FiX,
 } from 'react-icons/fi';
+import {
+    LuBuilding2,
+    LuCalendar,
+    LuChevronDown,
+    LuFileSpreadsheet,
+    LuHouse,
+    LuRefreshCw,
+    LuSearch,
+    LuShield,
+    LuSlidersHorizontal,
+    LuSparkles,
+    LuTriangleAlert,
+    LuUserPlus,
+    LuUsers,
+    LuWallet,
+    LuX,
+} from 'react-icons/lu';
 import { exportTenantsToExcel } from '@/lib/exportTenantsExcel';
+import { UltraHeroCard } from '@/components/dashboard/UltraHeroCard';
+import { AuroraPagination } from '@/components/dashboard/AuroraPagination';
+import {
+    UltraTenantsDataGrid,
+    type TenantSortField,
+    type TenantSubTab,
+} from '@/components/tenants/UltraTenantsDataGrid';
 
-/* ─── Compact Sleek KPI Card (Exact Dashboard Proportion: ~88px-92px height) ─── */
-interface CompactKpiCardProps {
-    icon: string;
-    label: string;
-    value: string | number;
-    sub: string;
-    gradient: string;
-    shadowColor: string;
-    pulse?: boolean;
-    active?: boolean;
-    onClick?: () => void;
-}
-
-function CompactKpiCard({
-    icon,
-    label,
-    value,
-    sub,
-    gradient,
-    shadowColor,
-    pulse = false,
-    active = false,
-    onClick,
-}: CompactKpiCardProps) {
-    return (
-        <div
-            onClick={onClick}
-            className={`relative overflow-hidden rounded-2xl p-3 sm:p-3.5 text-white transition-all duration-300 group select-none min-h-[86px] sm:min-h-[92px] flex flex-col justify-between ${
-                onClick ? 'cursor-pointer hover:-translate-y-1' : ''
-            } ${active ? 'ring-2 ring-offset-2 ring-indigo-500 scale-[1.02]' : ''}`}
-            style={{
-                background: gradient,
-                boxShadow: `0 8px 22px -6px ${shadowColor}`,
-            }}
-        >
-            {/* Subtle glass watermark circle */}
-            <div className="absolute -right-3 -bottom-3 w-16 h-16 rounded-full bg-white/10 pointer-events-none group-hover:scale-125 transition-transform duration-500" />
-            <div className="absolute right-1 top-1 w-10 h-10 rounded-full border border-white/10 pointer-events-none" />
-
-            {/* Top row: Icon + Label in All Caps */}
-            <div className="relative z-10 flex items-center justify-between gap-1">
-                <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-xs sm:text-sm flex-shrink-0">{icon}</span>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-white/90 truncate leading-none">
-                        {label}
-                    </span>
-                </div>
-                {pulse && (
-                    <span className="flex h-2 w-2 flex-shrink-0">
-                        <span className="animate-ping absolute inline-flex h-2 w-2 rounded-full bg-white opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-white"></span>
-                    </span>
-                )}
-            </div>
-
-            {/* Middle row: Big bold punchy value */}
-            <div className="relative z-10 my-0.5">
-                <p className="text-sm font-black text-white tracking-tight leading-tight drop-shadow-sm font-sans truncate">
-                    {value}
-                </p>
-            </div>
-
-            {/* Bottom row: Subtitle text */}
-            <div className="relative z-10 flex items-center justify-between text-[10px] text-white/80 font-medium leading-none">
-                <span className="truncate">{sub}</span>
-                {onClick && (
-                    <FiArrowUpRight size={11} className="opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0 ml-1 text-white" />
-                )}
-            </div>
-        </div>
-    );
-}
-
-const PAGE_SIZES = [10, 25, 50, 100];
 const fmt = (n: number) => `KES ${(n || 0).toLocaleString()}`;
 const today = new Date().toISOString().split('T')[0];
 const currentMonth = new Date().toISOString().slice(0, 7);
@@ -182,7 +138,7 @@ export default function TenantsPage() {
     const [exporting, setExporting] = useState(false);
 
     // ── Interactive Sub-Tabs ──
-    const [activeTab, setActiveTab] = useState<'directory' | 'arrears' | 'clusters' | 'vacation' | 'analytics'>('directory');
+    const [activeTab, setActiveTab] = useState<TenantSubTab>('directory');
 
     // ── Filter & Search State ──
     const [search, setSearch] = useState('');
@@ -191,9 +147,11 @@ export default function TenantsPage() {
     const [arrearsFilter, setArrearsFilter] = useState<'all' | 'arrears' | 'clear' | 'critical'>('all');
     const [vacationOnly, setVacationOnly] = useState(false);
     const [multiRoomOnly, setMultiRoomOnly] = useState(false);
-    const [sortBy, setSortBy] = useState<'name' | 'balance' | 'rent' | 'movein'>('name');
+    const [sortBy, setSortBy] = useState<TenantSortField>('name');
+    const [sortAsc, setSortAsc] = useState(true);
     const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(25);
+    const [pageSize, setPageSize] = useState(10);
+    const [subPage, setSubPage] = useState(1);
 
     // ── Bulk Selection State ──
     const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -409,6 +367,44 @@ export default function TenantsPage() {
         return Object.values(map).filter(l => l.count > 0);
     }, [activeTenants, locations, tenantBalances]);
 
+    const handleSortColumn = (field: TenantSortField) => {
+        if (sortBy === field) {
+            setSortAsc((prev) => !prev);
+        } else {
+            setSortBy(field);
+            setSortAsc(field === 'name' || field === 'location' || field === 'id');
+        }
+        setPage(1);
+    };
+
+    const clearAllFilters = () => {
+        setSearch('');
+        setStatusFilter('All');
+        setLocationFilter(null);
+        setArrearsFilter('all');
+        setVacationOnly(false);
+        setMultiRoomOnly(false);
+        setPage(1);
+        setSubPage(1);
+    };
+
+    const hasActiveFilters = Boolean(
+        search.trim() ||
+        statusFilter !== 'All' ||
+        locationFilter !== null ||
+        arrearsFilter !== 'all' ||
+        vacationOnly ||
+        multiRoomOnly
+    );
+
+    const clearTenantsCount = activeTenants.filter(
+        (t) => (tenantBalances[t.tenant_id] ?? t.balance ?? 0) === 0
+    ).length;
+
+    const multiRoomCount = activeTenants.filter(
+        (t) => (tenantUnitsMap[t.tenant_id]?.length || 0) > 1
+    ).length;
+
     // ── Filtered, Sorted, Paginated Data ──
     const filtered = useMemo(() => {
         let items = [...tenants];
@@ -438,20 +434,35 @@ export default function TenantsPage() {
                 t.id_number?.includes(s) ||
                 t.email?.toLowerCase().includes(s) ||
                 t.arms_units?.unit_name?.toLowerCase().includes(s) ||
-                t.arms_locations?.location_name?.toLowerCase().includes(s)
+                t.arms_locations?.location_name?.toLowerCase().includes(s) ||
+                `ten-${String(t.tenant_id).padStart(4, '0')}`.includes(s)
             );
         }
 
-        if (sortBy === 'balance') items.sort((a, b) => (tenantBalances[b.tenant_id] ?? b.balance ?? 0) - (tenantBalances[a.tenant_id] ?? a.balance ?? 0));
-        else if (sortBy === 'movein') items.sort((a, b) => (b.move_in_date || '').localeCompare(a.move_in_date || ''));
-        else if (sortBy === 'rent') items.sort((a, b) => (Number(b.monthly_rent) || 0) - (Number(a.monthly_rent) || 0));
-        else items.sort((a, b) => (a.tenant_name || '').localeCompare(b.tenant_name || ''));
+        const dir = sortAsc ? 1 : -1;
+        items.sort((a, b) => {
+            if (sortBy === 'id') return (Number(a.tenant_id) - Number(b.tenant_id)) * dir;
+            if (sortBy === 'balance') {
+                return ((tenantBalances[a.tenant_id] ?? a.balance ?? 0) - (tenantBalances[b.tenant_id] ?? b.balance ?? 0)) * dir;
+            }
+            if (sortBy === 'rent') return ((Number(a.monthly_rent) || 0) - (Number(b.monthly_rent) || 0)) * dir;
+            if (sortBy === 'movein') return (a.move_in_date || '').localeCompare(b.move_in_date || '') * dir;
+            if (sortBy === 'location') {
+                return (a.arms_locations?.location_name || '').localeCompare(b.arms_locations?.location_name || '') * dir;
+            }
+            if (sortBy === 'paid') {
+                return ((tenantDetails[a.tenant_id]?.totalPaidAllTime || 0) - (tenantDetails[b.tenant_id]?.totalPaidAllTime || 0)) * dir;
+            }
+            if (sortBy === 'status') return (a.status || '').localeCompare(b.status || '') * dir;
+            return (a.tenant_name || '').localeCompare(b.tenant_name || '') * dir;
+        });
 
         return items;
-    }, [tenants, statusFilter, locationFilter, arrearsFilter, vacationOnly, multiRoomOnly, search, sortBy, tenantBalances, tenantUnitsMap]);
+    }, [tenants, statusFilter, locationFilter, arrearsFilter, vacationOnly, multiRoomOnly, search, sortBy, sortAsc, tenantBalances, tenantDetails, tenantUnitsMap]);
 
     const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-    const paginated = filtered.slice((page - 1) * pageSize, page * pageSize);
+    const safePage = Math.min(page, totalPages);
+    const paginated = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
     // ── Bulk Selection helpers ──
     const allPaginatedSelected = paginated.length > 0 && paginated.every(t => selectedIds.has(t.tenant_id));
@@ -790,1002 +801,612 @@ export default function TenantsPage() {
     );
 
     return (
-        <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-5 pb-16 font-sans text-slate-800">
-
+        <div className="w-full max-w-full min-w-0 overflow-x-clip space-y-4 pb-16 font-sans text-slate-800">
             {/* ══════════════════════════════════════════════════════════════════════
-                1. TOP HEADER STRIP (CLEAN, WORLD-CLASS SaaS HEADER)
+                1. EXECUTIVE AURORA COMMAND HEADER
             ══════════════════════════════════════════════════════════════════════ */}
-            <div className="flex items-center justify-between flex-wrap gap-4 bg-white p-4 sm:p-5 rounded-3xl border border-slate-200/90 shadow-sm">
-                <div className="flex items-center gap-3.5">
+            <div className="bg-white/95 backdrop-blur-xl border border-white rounded-[24px] p-4 sm:p-5 shadow-[0_6px_28px_rgba(15,40,90,0.08)] flex items-center justify-between flex-wrap gap-4">
+                <div className="flex items-center gap-3.5 min-w-0">
                     <div
-                        className="w-12 h-12 rounded-2xl flex items-center justify-center text-2xl text-white shadow-md shadow-indigo-500/20 flex-shrink-0"
-                        style={{ background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)' }}
+                        className="w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-md flex-shrink-0"
+                        style={{ background: 'linear-gradient(135deg, #071b45 0%, #1d4ed8 55%, #059669 100%)' }}
                     >
-                        👥
+                        <LuUsers size={22} className="text-emerald-300" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                         <div className="flex items-center gap-2.5 flex-wrap">
-                            <h1 className="text-base font-bold text-slate-900 tracking-tight">
-                                Tenant Portfolio & Identity Master
+                            <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
+                                Tenant Portfolio &amp; Identity Master
                             </h1>
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-300">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                                 LIVE FIFO LEDGER
                             </span>
                         </div>
-                        <p className="text-xs text-slate-500 font-medium mt-0.5">
-                            {activeTenants.length} active leases · {inactiveTenants.length} archived records
+                        <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 font-medium mt-1">
+                            <span>
+                                <b className="text-slate-800">{activeTenants.length}</b> active leases ·{' '}
+                                <b className="text-slate-700">{inactiveTenants.length}</b> archived
+                            </span>
                             {withArrearsTenants.length > 0 && (
-                                <span className="ml-2 font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
-                                    ⚠️ {withArrearsTenants.length} in debt ({fmt(totalArrears)})
+                                <span className="font-black text-rose-700 bg-rose-50 px-2.5 py-0.5 rounded-full border border-rose-200 text-[11px]">
+                                    {withArrearsTenants.length} in debt ({fmt(totalArrears)})
                                 </span>
                             )}
                             {todayTenants.length > 0 && (
-                                <span className="ml-2 font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                                    🆕 {todayTenants.length} moved in today
+                                <span className="font-black text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200 text-[11px]">
+                                    {todayTenants.length} moved in today
                                 </span>
                             )}
-                        </p>
+                        </div>
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2.5 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
                     <button
+                        type="button"
                         onClick={() => loadData(globalLocationId)}
                         title="Reload latest data"
-                        className="p-2.5 rounded-2xl border border-slate-200 text-slate-600 hover:text-indigo-600 hover:border-indigo-300 hover:bg-indigo-50/50 transition-all shadow-sm"
+                        className="w-10 h-10 rounded-full bg-[#f1f6fd] border border-blue-200/80 text-blue-700 hover:bg-blue-600 hover:text-white flex items-center justify-center transition shadow-xs"
                     >
-                        <FiRefreshCw size={15} />
+                        <LuRefreshCw size={15} />
                     </button>
 
                     <button
+                        type="button"
                         onClick={handleSyncBalances}
                         disabled={syncing}
-                        className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-black transition-all border shadow-sm hover:scale-[1.02]"
-                        style={{ background: '#fff7ed', color: '#c2410c', borderColor: '#fed7aa' }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-black text-amber-800 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 hover:border-amber-400 transition shadow-xs disabled:opacity-60"
                     >
-                        <span>🔄</span>
-                        {syncing ? 'Syncing…' : 'Sync Balances'}
+                        <LuSparkles size={13} className="text-amber-600" />
+                        <span>{syncing ? 'Syncing…' : 'Sync FIFO Balances'}</span>
                     </button>
 
                     <button
+                        type="button"
                         onClick={() => handleExportExcel()}
                         disabled={exporting}
-                        className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-black transition-all border shadow-sm hover:scale-[1.02]"
-                        style={{
-                            background: exporting ? '#f1f5f9' : '#f0fdf4',
-                            color: exporting ? '#94a3b8' : '#15803d',
-                            borderColor: exporting ? '#e2e8f0' : '#86efac'
-                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-black text-white shadow-[0_6px_16px_rgba(5,150,105,0.28)] hover:scale-[1.02] transition disabled:opacity-60"
+                        style={{ background: 'linear-gradient(95deg, #059669 0%, #10b981 100%)' }}
                     >
-                        <FiDownload size={14} />
-                        {exporting ? 'Exporting…' : `Export Excel (${filtered.length})`}
+                        <LuFileSpreadsheet size={14} />
+                        <span>{exporting ? 'Exporting…' : `Export Excel (${filtered.length})`}</span>
                     </button>
 
                     <button
+                        type="button"
                         onClick={openAdd}
-                        className="flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black text-white transition-all shadow-md hover:scale-[1.02] active:scale-95"
-                        style={{
-                            background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
-                            boxShadow: '0 8px 20px -6px rgba(79, 70, 229, 0.45)',
-                        }}
+                        className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-black text-white shadow-[0_8px_20px_rgba(79,70,229,0.38)] hover:scale-[1.02] active:scale-95 transition"
+                        style={{ background: 'linear-gradient(95deg, #071b45 0%, #4f46e5 55%, #7c3aed 100%)' }}
                     >
-                        <FiPlus size={16} /> Register Tenant
+                        <FiPlus size={15} />
+                        <span>Register Tenant</span>
                     </button>
                 </div>
             </div>
 
             {/* ══════════════════════════════════════════════════════════════════════
-                2. 7 COMPACT SLEEK KPI CARDS (DASHBOARD SYMMETRY)
+                2. 8 SYMMETRIC ULTRA 3D-ORB PEARL HERO CARDS
             ══════════════════════════════════════════════════════════════════════ */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7 gap-2.5">
-                <CompactKpiCard
-                    icon="👥"
-                    label="PORTFOLIO"
-                    value={tenants.length}
-                    sub={`${activeTenants.length} active leases`}
-                    gradient="linear-gradient(135deg, #4f46e5 0%, #6366f1 50%, #818cf8 100%)"
-                    shadowColor="rgba(79, 70, 229, 0.35)"
-                    active={statusFilter === 'All'}
-                    onClick={() => { setStatusFilter('All'); setActiveTab('directory'); }}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <UltraHeroCard
+                    variant="blue"
+                    icon={<LuUsers size={20} />}
+                    value={String(tenants.length)}
+                    label="Total Tenant Portfolio"
+                    sublabel={`${activeTenants.length} active leases · ${inactiveTenants.length} archived`}
+                    badge="All Folios"
+                    trendSeries={locationStats.map((l) => l.count)}
+                    onClick={() => {
+                        setStatusFilter('All');
+                        setArrearsFilter('all');
+                        setActiveTab('directory');
+                        setPage(1);
+                    }}
                 />
-
-                <CompactKpiCard
-                    icon="🏠"
-                    label="ACTIVE TENANTS"
-                    value={activeTenants.length}
-                    sub={`${Math.round((activeTenants.length / Math.max(1, units.length)) * 100)}% occupancy`}
-                    gradient="linear-gradient(135deg, #059669 0%, #10b981 50%, #34d399 100%)"
-                    shadowColor="rgba(16, 185, 129, 0.35)"
-                    active={statusFilter === 'Active' && arrearsFilter === 'all'}
-                    onClick={() => { setStatusFilter('Active'); setArrearsFilter('all'); setActiveTab('directory'); }}
+                <UltraHeroCard
+                    variant="emerald"
+                    icon={<LuHouse size={20} />}
+                    value={String(activeTenants.length)}
+                    label="Active Occupied Units"
+                    sublabel={`${units.length} total configured units`}
+                    badge={`${Math.round((activeTenants.length / Math.max(1, units.length)) * 100)}% Occupied`}
+                    trendSeries={locationStats.map((l) => l.totalRent)}
+                    onClick={() => {
+                        setStatusFilter('Active');
+                        setArrearsFilter('all');
+                        setActiveTab('directory');
+                        setPage(1);
+                    }}
                 />
-
-                <CompactKpiCard
-                    icon="🆕"
-                    label="MOVED IN TODAY"
-                    value={todayTenants.length}
-                    sub="New entries today"
-                    gradient="linear-gradient(135deg, #0284c7 0%, #06b6d4 50%, #22d3ee 100%)"
-                    shadowColor="rgba(6, 182, 212, 0.35)"
+                <UltraHeroCard
+                    variant="purple"
+                    icon={<LuWallet size={20} />}
+                    value={fmt(totalMonthlyRoll)}
+                    label="Recurring Monthly Roll"
+                    sublabel={`${multiRoomCount} multi-room tenant${multiRoomCount === 1 ? '' : 's'}`}
+                    badge="Per Month"
+                    trendSeries={locationStats.map((l) => l.totalRent)}
+                    onClick={() => setActiveTab('clusters')}
+                />
+                <UltraHeroCard
+                    variant="cyan"
+                    icon={<LuUserPlus size={20} />}
+                    value={String(todayTenants.length)}
+                    label="Moved In Today"
+                    sublabel={`Admission date ${today}`}
+                    badge={todayTenants.length > 0 ? 'Live Today' : 'Quiet'}
                     pulse={todayTenants.length > 0}
-                    onClick={() => { setSearch(today); setActiveTab('directory'); }}
+                    onClick={() => {
+                        setSearch(today);
+                        setActiveTab('directory');
+                        setPage(1);
+                    }}
                 />
-
-                <CompactKpiCard
-                    icon="⏰"
-                    label="IN ARREARS"
-                    value={withArrearsTenants.length}
-                    sub={`${Math.round((withArrearsTenants.length / Math.max(1, activeTenants.length)) * 100)}% of tenants`}
-                    gradient="linear-gradient(135deg, #e11d48 0%, #f43f5e 50%, #fb7185 100%)"
-                    shadowColor="rgba(244, 63, 94, 0.35)"
+                <UltraHeroCard
+                    variant="rose"
+                    icon={<LuTriangleAlert size={20} />}
+                    value={String(withArrearsTenants.length)}
+                    label="Tenants in Arrears"
+                    sublabel={`${criticalArrearsTenants.length} critical (3+ months behind)`}
+                    badge={`${Math.round((withArrearsTenants.length / Math.max(1, activeTenants.length)) * 100)}% Due`}
                     pulse={withArrearsTenants.length > 0}
-                    active={arrearsFilter === 'arrears'}
-                    onClick={() => { setArrearsFilter('arrears'); setActiveTab('arrears'); }}
+                    trendSeries={locationStats.map((l) => l.arrears)}
+                    onClick={() => {
+                        setArrearsFilter('arrears');
+                        setActiveTab('arrears');
+                        setPage(1);
+                        setSubPage(1);
+                    }}
                 />
-
-                <CompactKpiCard
-                    icon="💰"
-                    label="TOTAL ARREARS"
+                <UltraHeroCard
+                    variant="amber"
+                    icon={<LuWallet size={20} />}
                     value={fmt(totalArrears)}
-                    sub="Cumulative balance"
-                    gradient="linear-gradient(135deg, #d97706 0%, #f59e0b 50%, #fbbf24 100%)"
-                    shadowColor="rgba(245, 158, 11, 0.35)"
-                    active={activeTab === 'arrears'}
-                    onClick={() => setActiveTab('arrears')}
+                    label="Cumulative Arrears"
+                    sublabel={`Cleared rate: ${clearTenantsCount}/${activeTenants.length} settled`}
+                    badge="FIFO Owed"
+                    trendSeries={locationStats.map((l) => l.arrears)}
+                    onClick={() => {
+                        setArrearsFilter('arrears');
+                        setActiveTab('arrears');
+                        setPage(1);
+                    }}
                 />
-
-                <CompactKpiCard
-                    icon="🏖️"
-                    label="ON VACATION"
-                    value={vacationTenants.length}
-                    sub="50% student rate"
-                    gradient="linear-gradient(135deg, #7c3aed 0%, #8b5cf6 50%, #a78bfa 100%)"
-                    shadowColor="rgba(139, 92, 246, 0.35)"
-                    active={activeTab === 'vacation'}
-                    onClick={() => setActiveTab('vacation')}
+                <UltraHeroCard
+                    variant="purple"
+                    icon={<LuCalendar size={20} />}
+                    value={String(vacationTenants.length)}
+                    label="Students on Vacation"
+                    sublabel="May–Aug 50% seasonal rate"
+                    badge="50% Rate"
+                    onClick={() => {
+                        setActiveTab('vacation');
+                        setSubPage(1);
+                    }}
                 />
-
-                <CompactKpiCard
-                    icon="🔐"
-                    label="DEPOSITS HELD"
+                <UltraHeroCard
+                    variant="emerald"
+                    icon={<LuShield size={20} />}
                     value={fmt(totalDeposits)}
-                    sub="Security reserves"
-                    gradient="linear-gradient(135deg, #2563eb 0%, #3b82f6 50%, #60a5fa 100%)"
-                    shadowColor="rgba(59, 130, 246, 0.35)"
-                    onClick={() => setActiveTab('directory')}
+                    label="Security Deposits Held"
+                    sublabel="Protected reserve fund"
+                    badge="Escrow"
+                    onClick={() => setActiveTab('analytics')}
                 />
             </div>
 
             {/* ══════════════════════════════════════════════════════════════════════
-                3. SUB-TABS NAVIGATION STRIP (RICH MULTI-MODULE CONTROLS)
+                3. EXECUTIVE AURORA OMNI-SEARCH & CONTROL DECK
             ══════════════════════════════════════════════════════════════════════ */}
-            <div className="flex items-center justify-between border-b border-slate-200/90 pb-1 flex-wrap gap-2">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                    {[
-                        { id: 'directory', label: 'All Leases Directory', icon: '👥', count: filtered.length },
-                        { id: 'arrears', label: 'Arrears & Risk Recovery', icon: '⚠️', count: withArrearsTenants.length },
-                        { id: 'clusters', label: 'Property & Room Clusters', icon: '📍', count: locationStats.length },
-                        { id: 'vacation', label: 'Vacation & Seasonal Hub', icon: '🏖️', count: vacationTenants.length },
-                        { id: 'analytics', label: 'Tenancy Intelligence', icon: '📊', count: null },
-                    ].map(tab => {
-                        const isSel = activeTab === tab.id;
-                        return (
-                            <button
-                                key={tab.id}
-                                onClick={() => setActiveTab(tab.id as any)}
-                                className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all ${
-                                    isSel
-                                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200'
-                                        : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
-                                }`}
-                            >
-                                <span>{tab.icon}</span>
-                                <span>{tab.label}</span>
-                                {tab.count !== null && (
-                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                                        isSel ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
-                                    }`}>
-                                        {tab.count}
-                                    </span>
-                                )}
-                            </button>
-                        );
-                    })}
-                </div>
-
-                <div className="text-xs font-bold text-slate-400">
-                    Showing <span className="text-slate-800 font-black">{filtered.length}</span> tenants in view
-                </div>
-            </div>
-
-            {/* ══════════════════════════════════════════════════════════════════════
-                4. OMNI-SEARCH & FILTER CONTROL DECK
-            ══════════════════════════════════════════════════════════════════════ */}
-            <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-sm space-y-3">
-                <div className="flex flex-wrap items-center gap-3">
-                    {/* Omni Search */}
+            <div className="bg-white/95 backdrop-blur-xl rounded-[24px] p-4 sm:p-5 border border-white shadow-[0_6px_28px_rgba(15,40,90,0.07)] space-y-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                    {/* Icon-Badged Omni Search */}
                     <div className="relative flex-1 min-w-[240px]">
-                        <FiSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg bg-gradient-to-br from-[#071b45] to-indigo-600 text-white flex items-center justify-center shadow-xs pointer-events-none">
+                            <LuSearch size={12} />
+                        </span>
                         <input
                             value={search}
-                            onChange={e => { setSearch(e.target.value); setPage(1); }}
-                            placeholder="Search tenant name, phone, national ID, unit, property…"
-                            className="w-full pl-10 pr-9 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100 transition-all font-sans"
+                            onChange={(e) => {
+                                setSearch(e.target.value);
+                                setPage(1);
+                            }}
+                            placeholder="Search name, TEN-0001 folio, phone, national ID, unit, estate…"
+                            className="w-full pl-10 pr-8 py-2.5 bg-[#f8faff] border border-blue-200/80 rounded-2xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20 transition-all"
                         />
                         {search && (
                             <button
-                                onClick={() => { setSearch(''); setPage(1); }}
-                                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                type="button"
+                                onClick={() => {
+                                    setSearch('');
+                                    setPage(1);
+                                }}
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200/80 text-slate-600 hover:text-slate-900 flex items-center justify-center"
                             >
-                                <FiX size={14} />
+                                <LuX size={11} />
                             </button>
                         )}
                     </div>
 
-                    {/* Property / Location Dropdown */}
-                    <div className="relative">
+                    {/* Icon-Badged Estate Selector */}
+                    <div className="relative flex items-center bg-[#f8faff] border border-blue-200/80 rounded-2xl pl-2.5 pr-7 py-2 shadow-xs">
+                        <span className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center mr-2 shrink-0">
+                            <LuBuilding2 size={12} />
+                        </span>
                         <select
                             value={locationFilter || ''}
-                            onChange={e => { setLocationFilter(e.target.value ? Number(e.target.value) : null); setPage(1); }}
-                            className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-black text-slate-700 focus:outline-none focus:bg-white focus:border-indigo-400 cursor-pointer"
+                            onChange={(e) => {
+                                setLocationFilter(e.target.value ? Number(e.target.value) : null);
+                                setPage(1);
+                            }}
+                            className="appearance-none bg-transparent text-xs font-extrabold text-slate-800 focus:outline-none pr-3 cursor-pointer"
                         >
-                            <option value="">📍 All Properties ({locations.length})</option>
-                            {locations.map(l => (
+                            <option value="">All Estates ({locations.length})</option>
+                            {locations.map((l) => (
                                 <option key={l.location_id} value={l.location_id}>
                                     {l.location_name}
                                 </option>
                             ))}
                         </select>
+                        <LuChevronDown size={13} className="absolute right-2.5 text-slate-400 pointer-events-none" />
                     </div>
 
-                    {/* Status Tabs */}
-                    <div className="flex gap-1 p-1 bg-slate-100 rounded-2xl">
-                        {(['All', 'Active', 'Inactive'] as const).map(s => (
-                            <button
-                                key={s}
-                                onClick={() => { setStatusFilter(s); setPage(1); }}
-                                className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all ${
-                                    statusFilter === s
-                                        ? 'bg-white shadow text-indigo-700 font-extrabold'
-                                        : 'text-slate-500 hover:text-slate-700'
-                                }`}
-                            >
-                                {s === 'Active' ? '✅' : s === 'Inactive' ? '🚪' : '👥'} {s}
-                            </button>
-                        ))}
+                    {/* Icon-Badged Sort Control */}
+                    <div className="relative flex items-center bg-[#f8faff] border border-blue-200/80 rounded-2xl pl-2.5 pr-7 py-2 shadow-xs">
+                        <span className="w-6 h-6 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center mr-2 shrink-0">
+                            <LuSlidersHorizontal size={12} />
+                        </span>
+                        <select
+                            value={sortBy}
+                            onChange={(e) => {
+                                const nextField = e.target.value as TenantSortField;
+                                setSortBy(nextField);
+                                setSortAsc(nextField === 'name' || nextField === 'location' || nextField === 'id');
+                                setPage(1);
+                            }}
+                            className="appearance-none bg-transparent text-xs font-extrabold text-slate-800 focus:outline-none pr-3 cursor-pointer"
+                        >
+                            <option value="name">Sort: Tenant Name</option>
+                            <option value="balance">Sort: FIFO Balance Due</option>
+                            <option value="rent">Sort: Monthly Rent</option>
+                            <option value="paid">Sort: Paid All-Time</option>
+                            <option value="movein">Sort: Move-In Date</option>
+                            <option value="location">Sort: Estate / Property</option>
+                            <option value="id">Sort: Folio ID</option>
+                        </select>
+                        <LuChevronDown size={13} className="absolute right-2.5 text-slate-400 pointer-events-none" />
                     </div>
 
-                    {/* Arrears Filter */}
-                    <div className="flex gap-1 p-1 bg-slate-100 rounded-2xl">
-                        {[
-                            { k: 'all', l: 'All' },
-                            { k: 'arrears', l: '⚠️ Arrears' },
-                            { k: 'critical', l: '🚨 3+ Mo' },
-                            { k: 'clear', l: '✅ Clear' }
-                        ].map(f => (
-                            <button
-                                key={f.k}
-                                onClick={() => { setArrearsFilter(f.k as any); setPage(1); }}
-                                className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all ${
-                                    arrearsFilter === f.k
-                                        ? 'bg-white shadow text-indigo-700 font-extrabold'
-                                        : 'text-slate-500 hover:text-slate-700'
-                                }`}
-                            >
-                                {f.l}
-                            </button>
-                        ))}
+                    {hasActiveFilters && (
+                        <button
+                            type="button"
+                            onClick={clearAllFilters}
+                            className="inline-flex items-center gap-1 px-3 py-2.5 rounded-2xl text-xs font-black text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 transition"
+                        >
+                            <LuX size={12} /> Reset Filters
+                        </button>
+                    )}
+                </div>
+
+                {/* Second Controls Row: Segmented Pills for Lease Status, Arrears Bracket & Feature Flags */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex gap-1 p-1 bg-slate-100/90 rounded-2xl border border-slate-200/70">
+                            {(['All', 'Active', 'Inactive'] as const).map((s) => (
+                                <button
+                                    key={s}
+                                    type="button"
+                                    onClick={() => {
+                                        setStatusFilter(s);
+                                        setPage(1);
+                                    }}
+                                    className={`px-3 py-1 rounded-xl text-[11px] font-black transition-all ${
+                                        statusFilter === s
+                                            ? 'bg-gradient-to-r from-[#071b45] to-indigo-600 text-white shadow-xs'
+                                            : 'text-slate-600 hover:text-slate-900'
+                                    }`}
+                                >
+                                    {s === 'Inactive' ? 'Archived' : s}
+                                </button>
+                            ))}
+                        </div>
+
+                        <div className="flex gap-1 p-1 bg-slate-100/90 rounded-2xl border border-slate-200/70">
+                            {[
+                                { k: 'all', l: 'All Balances' },
+                                { k: 'arrears', l: 'Owes Rent' },
+                                { k: 'critical', l: '3+ Mos Critical' },
+                                { k: 'clear', l: 'Up-to-Date' },
+                            ].map((f) => (
+                                <button
+                                    key={f.k}
+                                    type="button"
+                                    onClick={() => {
+                                        setArrearsFilter(f.k as any);
+                                        setPage(1);
+                                    }}
+                                    className={`px-3 py-1 rounded-xl text-[11px] font-black transition-all ${
+                                        arrearsFilter === f.k
+                                            ? f.k === 'clear'
+                                                ? 'bg-emerald-600 text-white shadow-xs'
+                                                : f.k === 'critical' || f.k === 'arrears'
+                                                  ? 'bg-rose-600 text-white shadow-xs'
+                                                  : 'bg-purple-700 text-white shadow-xs'
+                                            : 'text-slate-600 hover:text-slate-900'
+                                    }`}
+                                >
+                                    {f.l}
+                                </button>
+                            ))}
+                        </div>
                     </div>
 
-                    {/* Quick Toggles */}
-                    <button
-                        onClick={() => { setVacationOnly(v => !v); setPage(1); }}
-                        className={`px-3 py-2 rounded-2xl text-xs font-black border transition-all ${
-                            vacationOnly
-                                ? 'bg-violet-600 text-white border-violet-600 shadow-sm'
-                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                        }`}
-                    >
-                        🏖️ Vacation Only
-                    </button>
+                    <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setVacationOnly((v) => !v);
+                                setPage(1);
+                            }}
+                            className={`px-3 py-1.5 rounded-full text-[11px] font-black border transition-all ${
+                                vacationOnly
+                                    ? 'bg-purple-700 text-white border-purple-700 shadow-sm'
+                                    : 'bg-[#f8faff] text-slate-700 border-slate-200 hover:border-purple-300'
+                            }`}
+                        >
+                            Vacation 50%
+                        </button>
 
-                    <button
-                        onClick={() => { setMultiRoomOnly(m => !m); setPage(1); }}
-                        className={`px-3 py-2 rounded-2xl text-xs font-black border transition-all ${
-                            multiRoomOnly
-                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                        }`}
-                    >
-                        🏢 Multi-Room Only
-                    </button>
-
-                    {/* Sort Selector */}
-                    <select
-                        value={sortBy}
-                        onChange={e => setSortBy(e.target.value as any)}
-                        className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-black text-slate-700 focus:outline-none"
-                    >
-                        <option value="name">Sort: Name A–Z</option>
-                        <option value="balance">Sort: ↓ Arrears (Highest)</option>
-                        <option value="rent">Sort: ↓ Rent (Highest)</option>
-                        <option value="movein">Sort: ↓ Move-In (Recent)</option>
-                    </select>
-
-                    {/* Page Size */}
-                    <select
-                        value={pageSize}
-                        onChange={e => { setPageSize(Number(e.target.value)); setPage(1); }}
-                        className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-black text-slate-700 focus:outline-none"
-                    >
-                        {PAGE_SIZES.map(n => <option key={n} value={n}>{n} / page</option>)}
-                    </select>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setMultiRoomOnly((m) => !m);
+                                setPage(1);
+                            }}
+                            className={`px-3 py-1.5 rounded-full text-[11px] font-black border transition-all ${
+                                multiRoomOnly
+                                    ? 'bg-blue-700 text-white border-blue-700 shadow-sm'
+                                    : 'bg-[#f8faff] text-slate-700 border-slate-200 hover:border-blue-300'
+                            }`}
+                        >
+                            Multi-Room ({multiRoomCount})
+                        </button>
+                    </div>
                 </div>
             </div>
 
             {/* ══════════════════════════════════════════════════════════════════════
-                5. SUB-TAB 2: ARREARS RECOVERY & RISK CONTROL
+                4. DOMAIN INTELLIGENCE PANELS (WHEN NON-DIRECTORY TAB ACTIVE)
             ══════════════════════════════════════════════════════════════════════ */}
-            {activeTab === 'arrears' && (
-                <div className="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-sm space-y-4">
-                    <div className="flex items-center justify-between flex-wrap gap-3 pb-3 border-b border-slate-100">
-                        <div>
-                            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                                <span className="text-rose-500">🚨</span> High-Priority Rent Recovery Watchlist
-                            </h3>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                                Prioritized list of tenants owing rent, sorted by highest balance and critical months behind.
-                            </p>
-                        </div>
-                        <div className="flex items-center gap-3 text-xs font-black">
-                            <span className="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200">
-                                Total At-Risk Arrears: {fmt(totalArrears)}
+            {activeTab === 'clusters' && (() => {
+                const clusterPages = Math.max(1, Math.ceil(locationStats.length / 10));
+                const safeClusterPage = Math.min(subPage, clusterPages);
+                const pagedClusters = locationStats.slice((safeClusterPage - 1) * 10, safeClusterPage * 10);
+                return (
+                    <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden">
+                        <div
+                            className="px-5 py-3.5 text-white flex items-center justify-between flex-wrap gap-2"
+                            style={{ background: 'linear-gradient(115deg, #071b45 0%, #1d4ed8 60%, #059669 100%)' }}
+                        >
+                            <div>
+                                <h3 className="text-sm font-black">Property Occupancy &amp; Revenue Density Clusters</h3>
+                                <p className="text-[11px] text-blue-100/85">Click any estate card to filter the master tenant ledger below</p>
+                            </div>
+                            <span className="px-2.5 py-1 rounded-full bg-white/15 border border-white/25 text-[11px] font-black">
+                                {locationStats.length} Estates
                             </span>
                         </div>
-                    </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {withArrearsTenants.slice(0, 9).map(t => {
-                            const realBal = tenantBalances[t.tenant_id] ?? t.balance ?? 0;
-                            return (
-                                <div
-                                    key={t.tenant_id}
-                                    className="p-4 rounded-2xl border border-rose-200 bg-rose-50/40 hover:bg-rose-50 transition-all flex flex-col justify-between"
+                        <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                            {pagedClusters.map((loc) => (
+                                <button
+                                    type="button"
+                                    key={loc.id}
+                                    onClick={() => {
+                                        setLocationFilter(loc.id);
+                                        setActiveTab('directory');
+                                        setPage(1);
+                                    }}
+                                    className="text-left p-4 rounded-2xl border border-slate-200/90 hover:border-purple-400 bg-[#f8fbff] hover:bg-purple-50/30 transition-all group"
                                 >
-                                    <div className="flex items-start justify-between gap-3">
+                                    <div className="flex items-center justify-between mb-3">
                                         <div className="flex items-center gap-2.5">
-                                            <TenantAvatar name={t.tenant_name} status={t.status} size={40} />
+                                            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-xs">
+                                                <LuBuilding2 size={16} />
+                                            </div>
                                             <div>
-                                                <p className="text-xs font-bold text-slate-900">{t.tenant_name}</p>
-                                                <p className="text-xs text-slate-500">🏠 {t.arms_units?.unit_name} · 📍 {t.arms_locations?.location_name}</p>
+                                                <p className="text-xs font-black text-slate-900 group-hover:text-purple-700 transition">
+                                                    {loc.name}
+                                                </p>
+                                                <p className="text-[11px] text-slate-500 font-semibold">{loc.count} active tenants</p>
                                             </div>
                                         </div>
-                                        <span className="text-sm font-bold text-rose-600">{fmt(realBal)}</span>
+                                        <FiArrowUpRight size={16} className="text-slate-400 group-hover:text-purple-700 transition" />
                                     </div>
-
-                                    <div className="mt-3 pt-3 border-t border-rose-100 flex items-center justify-between text-xs">
-                                        <MonthsBehindBadge moveInDate={t.move_in_date} arrears={realBal} />
-                                        <div className="flex items-center gap-1.5">
-                                            {t.phone && (
-                                                <a
-                                                    href={`https://wa.me/${t.phone.replace(/^0/, '254').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Dear ${t.tenant_name}, your rent balance for Unit ${t.arms_units?.unit_name || ''} is ${fmt(realBal)}. Kindly clear this balance promptly via M-Pesa. Thank you!`)}`}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="px-2.5 py-1 rounded-xl text-white font-bold flex items-center gap-1 text-[11px]"
-                                                    style={{ background: 'linear-gradient(135deg, #10b981, #059669)' }}
-                                                >
-                                                    <span>📱</span> WhatsApp Notice
-                                                </a>
-                                            )}
-                                            <button
-                                                onClick={() => setDossierTenant(t)}
-                                                className="p-1.5 rounded-xl bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
-                                                title="View Statement"
-                                            >
-                                                <FiFileText size={14} />
-                                            </button>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <div className="bg-white p-2.5 rounded-xl border border-slate-100">
+                                            <p className="text-[10px] font-bold text-slate-400 uppercase">Monthly Rent</p>
+                                            <p className="text-xs font-black font-mono text-slate-800">{fmt(loc.totalRent)}</p>
                                         </div>
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                </div>
-            )}
-
-            {/* ══════════════════════════════════════════════════════════════════════
-                6. SUB-TAB 3: PROPERTY & ROOM CLUSTERS
-            ══════════════════════════════════════════════════════════════════════ */}
-            {activeTab === 'clusters' && (
-                <div className="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-sm space-y-4">
-                    <div>
-                        <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                            <span>📍</span> Property Occupancy & Revenue Density
-                        </h3>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                            Click any location card to isolate its tenant roll and review room distributions.
-                        </p>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                        {locationStats.map(loc => (
-                            <div
-                                key={loc.id}
-                                onClick={() => { setLocationFilter(loc.id); setActiveTab('directory'); }}
-                                className="p-4 rounded-2xl border border-slate-200 hover:border-indigo-400 bg-slate-50/50 hover:bg-indigo-50/20 transition-all cursor-pointer group"
-                            >
-                                <div className="flex items-center justify-between mb-3">
-                                    <div className="flex items-center gap-2">
-                                        <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold">
-                                            📍
-                                        </div>
-                                        <div>
-                                            <p className="text-xs font-bold text-slate-900 group-hover:text-indigo-700 transition">
-                                                {loc.name}
+                                        <div className="bg-white p-2.5 rounded-xl border border-slate-100">
+                                            <p className="text-[10px] font-bold text-slate-400 uppercase">Arrears</p>
+                                            <p className={`text-xs font-black font-mono ${loc.arrears > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                                                {loc.arrears > 0 ? fmt(loc.arrears) : 'Clear'}
                                             </p>
-                                            <p className="text-[11px] text-slate-400">{loc.count} active tenants</p>
                                         </div>
                                     </div>
-                                    <FiArrowUpRight size={16} className="text-slate-400 group-hover:text-indigo-600 transition" />
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-2 mt-2">
-                                    <div className="bg-white p-2 rounded-xl border border-slate-100">
-                                        <p className="text-[10px] font-bold text-slate-400 uppercase">Monthly Rent</p>
-                                        <p className="text-xs font-black text-slate-800">{fmt(loc.totalRent)}</p>
-                                    </div>
-                                    <div className="bg-white p-2 rounded-xl border border-slate-100">
-                                        <p className="text-[10px] font-bold text-slate-400 uppercase">Total Arrears</p>
-                                        <p className={`text-xs font-black ${loc.arrears > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-                                            {loc.arrears > 0 ? fmt(loc.arrears) : '✓ Clear'}
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            )}
-
-            {/* ══════════════════════════════════════════════════════════════════════
-                7. SUB-TAB 4: VACATION & SEASONAL HUB
-            ══════════════════════════════════════════════════════════════════════ */}
-            {activeTab === 'vacation' && (
-                <div className="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-sm space-y-4">
-                    <div className="flex items-center justify-between flex-wrap gap-3 pb-3 border-b border-slate-100">
-                        <div>
-                            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                                <span>🏖️</span> University Student Vacation Roster
-                            </h3>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                                Students flagged on vacation automatically receive <strong>50% half-rent</strong> during May, June, July, and August. Full base rent is billed in other months.
-                            </p>
-                        </div>
-                        <span className="px-3 py-1.5 rounded-xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-black">
-                            {vacationTenants.length} Students On Vacation
-                        </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {vacationTenants.map(t => (
-                            <div key={t.tenant_id} className="p-4 rounded-2xl border border-violet-200 bg-violet-50/30 flex items-center justify-between">
-                                <div className="flex items-center gap-3">
-                                    <TenantAvatar name={t.tenant_name} status={t.status} size={42} />
-                                    <div>
-                                        <p className="text-xs font-bold text-slate-900">{t.tenant_name}</p>
-                                        <p className="text-xs text-violet-700">🏠 {t.arms_units?.unit_name} · Base: {fmt(getTenantMonthlyRentForMonth(t.monthly_rent || 0, t.notes, currentMonth))}</p>
-                                        <p className="text-[10px] text-slate-500">Vacation Rate: {fmt(Math.round(getTenantMonthlyRentForMonth(t.monthly_rent || 0, t.notes, currentMonth) * 0.5))}/mo</p>
-                                    </div>
-                                </div>
-                                <button
-                                    onClick={() => openEdit(t)}
-                                    className="p-2 rounded-xl bg-white border border-violet-200 text-violet-700 hover:bg-violet-100 text-xs font-bold"
-                                >
-                                    Edit Status
                                 </button>
-                            </div>
-                        ))}
+                            ))}
+                        </div>
+                        <AuroraPagination
+                            page={safeClusterPage}
+                            totalPages={clusterPages}
+                            totalItems={locationStats.length}
+                            pageSize={10}
+                            onPageChange={setSubPage}
+                        />
                     </div>
-                </div>
-            )}
+                );
+            })()}
 
-            {/* ══════════════════════════════════════════════════════════════════════
-                8. SUB-TAB 5: TENANCY PORTFOLIO INTELLIGENCE
-            ══════════════════════════════════════════════════════════════════════ */}
+            {activeTab === 'vacation' && (() => {
+                const vacPages = Math.max(1, Math.ceil(vacationTenants.length / 10));
+                const safeVacPage = Math.min(subPage, vacPages);
+                const pagedVac = vacationTenants.slice((safeVacPage - 1) * 10, safeVacPage * 10);
+                return (
+                    <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden">
+                        <div
+                            className="px-5 py-3.5 text-white flex items-center justify-between flex-wrap gap-2"
+                            style={{ background: 'linear-gradient(115deg, #4c1d95 0%, #7c3aed 65%, #1d4ed8 100%)' }}
+                        >
+                            <div>
+                                <h3 className="text-sm font-black">University Student Vacation Roster (50% Seasonal Rate)</h3>
+                                <p className="text-[11px] text-purple-100">Automated 50% rent reduction across May, June, July, and August</p>
+                            </div>
+                            <span className="px-3 py-1 rounded-full bg-white/15 border border-white/25 text-xs font-black">
+                                {vacationTenants.length} On Vacation
+                            </span>
+                        </div>
+
+                        <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                            {pagedVac.map((t) => (
+                                <div key={t.tenant_id} className="p-4 rounded-2xl border border-purple-200 bg-purple-50/35 flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        <TenantAvatar name={t.tenant_name} status={t.status} size={40} />
+                                        <div className="min-w-0">
+                                            <p className="text-xs font-black text-slate-900 truncate">{t.tenant_name}</p>
+                                            <p className="text-[11px] font-bold text-purple-700 truncate">
+                                                {t.arms_units?.unit_name || 'Unit'} · Base {fmt(getTenantMonthlyRentForMonth(t.monthly_rent || 0, t.notes, currentMonth))}
+                                            </p>
+                                            <p className="text-[10px] text-slate-500 font-semibold">
+                                                Vacation Rate: {fmt(Math.round(getTenantMonthlyRentForMonth(t.monthly_rent || 0, t.notes, currentMonth) * 0.5))}/mo
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => openEdit(t)}
+                                        className="px-3 py-1.5 rounded-full bg-white border border-purple-200 text-purple-700 hover:bg-purple-600 hover:text-white text-[11px] font-black transition shrink-0"
+                                    >
+                                        Edit
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                        <AuroraPagination
+                            page={safeVacPage}
+                            totalPages={vacPages}
+                            totalItems={vacationTenants.length}
+                            pageSize={10}
+                            onPageChange={setSubPage}
+                        />
+                    </div>
+                );
+            })()}
+
             {activeTab === 'analytics' && (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div className="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-sm space-y-3">
-                        <span className="text-xs font-black uppercase tracking-wider text-slate-400">
-                            Occupancy & Roll Capacity
-                        </span>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                    <div className="bg-white/95 backdrop-blur-xl rounded-[24px] p-5 border border-white shadow-[0_8px_28px_rgba(15,40,90,0.07)] space-y-3">
+                        <span className="text-[10.5px] font-black uppercase tracking-wider text-blue-700">Occupancy &amp; Roll Capacity</span>
                         <div className="flex items-baseline gap-2">
-                            <span className="text-3xl font-black text-indigo-600">
+                            <span className="text-3xl font-black text-slate-900">
                                 {Math.round((activeTenants.length / Math.max(1, units.length)) * 100)}%
                             </span>
-                            <span className="text-xs text-slate-500 font-bold">of capacity filled</span>
+                            <span className="text-xs text-slate-500 font-bold">of units occupied</span>
                         </div>
                         <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
                             <div
-                                className="bg-indigo-600 h-2.5 rounded-full"
-                                style={{ width: `${Math.min(100, Math.round((activeTenants.length / Math.max(1, units.length)) * 100))}%` }}
+                                className="h-2.5 rounded-full"
+                                style={{
+                                    width: `${Math.min(100, Math.round((activeTenants.length / Math.max(1, units.length)) * 100))}%`,
+                                    background: 'linear-gradient(90deg, #1d4ed8 0%, #10b981 100%)',
+                                }}
                             />
                         </div>
-                        <p className="text-[11px] text-slate-400">
-                            {activeTenants.length} occupied units out of {units.length} total units configured.
+                        <p className="text-[11px] text-slate-500">
+                            {activeTenants.length} active leases across {units.length} configured units.
                         </p>
                     </div>
 
-                    <div className="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-sm space-y-3">
-                        <span className="text-xs font-black uppercase tracking-wider text-slate-400">
-                            Security Deposit Coverage
-                        </span>
-                        <div className="flex items-baseline gap-2">
-                            <span className="text-3xl font-black text-emerald-600">
-                                {fmt(totalDeposits)}
-                            </span>
-                        </div>
-                        <p className="text-xs text-slate-500">
-                            Security deposits cover {totalArrears > 0 ? Math.round((totalDeposits / totalArrears) * 100) : 100}% of outstanding arrears exposure.
+                    <div className="bg-white/95 backdrop-blur-xl rounded-[24px] p-5 border border-white shadow-[0_8px_28px_rgba(15,40,90,0.07)] space-y-3">
+                        <span className="text-[10.5px] font-black uppercase tracking-wider text-emerald-700">Security Deposit Coverage</span>
+                        <p className="text-3xl font-black font-mono text-emerald-600">{fmt(totalDeposits)}</p>
+                        <p className="text-xs text-slate-500 font-medium">
+                            Deposits cover <b className="text-slate-800">{totalArrears > 0 ? Math.round((totalDeposits / totalArrears) * 100) : 100}%</b> of outstanding arrears exposure.
                         </p>
                     </div>
 
-                    <div className="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-sm space-y-3">
-                        <span className="text-xs font-black uppercase tracking-wider text-slate-400">
-                            Critical Debt Ratio
-                        </span>
+                    <div className="bg-white/95 backdrop-blur-xl rounded-[24px] p-5 border border-white shadow-[0_8px_28px_rgba(15,40,90,0.07)] space-y-3">
+                        <span className="text-[10.5px] font-black uppercase tracking-wider text-rose-700">Critical 3+ Month Debt Risk</span>
                         <div className="flex items-baseline gap-2">
-                            <span className="text-3xl font-black text-rose-600">
-                                {criticalArrearsTenants.length}
-                            </span>
-                            <span className="text-xs text-slate-500 font-bold">tenants behind &gt;3 months</span>
+                            <span className="text-3xl font-black text-rose-600">{criticalArrearsTenants.length}</span>
+                            <span className="text-xs text-slate-500 font-bold">critical tenant accounts</span>
                         </div>
-                        <p className="text-[11px] text-slate-400">
-                            Requires immediate demand letter or recovery intervention.
-                        </p>
+                        <p className="text-[11px] text-slate-500">Prioritize demand notices or payment plans for 3+ months overdue accounts.</p>
                     </div>
                 </div>
             )}
 
             {/* ══════════════════════════════════════════════════════════════════════
-                9. THE REDESIGNED WORLD-CLASS MODERN SaaS DATAGRID (ZERO OVERFLOW)
+                5. ULTRA GROUPED COLORFUL TENANT DATAGRID (ALL VISIBLE COLUMNS)
             ══════════════════════════════════════════════════════════════════════ */}
-            <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden">
-                <div className="w-full overflow-x-auto">
-                    <table className="w-full text-left text-xs divide-y divide-slate-100">
-                        {/* Unified Modern SaaS Header */}
-                        <thead className="bg-slate-50/90 text-[10px] font-black uppercase tracking-wider text-slate-500 border-b border-slate-200">
-                            <tr>
-                                <th className="py-3.5 px-3 text-center w-10">
-                                    <button
-                                        onClick={toggleSelectAllPaginated}
-                                        className="text-slate-400 hover:text-indigo-600 transition"
-                                    >
-                                        {allPaginatedSelected ? <FiCheckSquare size={16} className="text-indigo-600" /> : <FiSquare size={16} />}
-                                    </button>
-                                </th>
-                                <th className="py-3.5 px-2 text-center w-8">#</th>
-                                <th className="py-3.5 px-3.5 min-w-[220px]">👤 Tenant & Identity</th>
-                                <th className="py-3.5 px-3 min-w-[170px]">🏠 Unit & Property</th>
-                                <th className="py-3.5 px-3 min-w-[150px]">📞 Contact & Comms</th>
-                                <th className="py-3.5 px-3 min-w-[110px]">📅 Move-In</th>
-                                <th className="py-3.5 px-3 min-w-[130px]">💰 Monthly Rent</th>
-                                <th className="py-3.5 px-3 min-w-[140px]">⚠️ FIFO Balance</th>
-                                <th className="py-3.5 px-3 text-center min-w-[80px]">Status</th>
-                                <th className="py-3.5 px-3 text-center min-w-[140px]">Actions</th>
-                            </tr>
-                        </thead>
-
-                        {/* Body */}
-                        <tbody className="divide-y divide-slate-100 bg-white">
-                            {paginated.length === 0 ? (
-                                <tr>
-                                    <td colSpan={10} className="text-center py-20 text-slate-400">
-                                        <div className="flex flex-col items-center gap-2">
-                                            <span className="text-5xl">👥</span>
-                                            <p className="text-sm font-black text-slate-700">No matching tenants found</p>
-                                            <p className="text-xs text-slate-400">Try broadening your search query or reset filter pills</p>
-                                        </div>
-                                    </td>
-                                </tr>
-                            ) : paginated.map((t, idx) => {
-                                const realBalance = tenantBalances[t.tenant_id] ?? t.balance ?? 0;
-                                const hasArrears = realBalance > 0;
-                                const isNewToday = (t.move_in_date || '').startsWith(today);
-                                const isSelected = selectedIds.has(t.tenant_id);
-                                const isExpanded = expandedTenants.has(t.tenant_id);
-                                const tuList = tenantUnitsMap[t.tenant_id] || [];
-                                const isVacNow = t.is_on_vacation && ['05','06','07','08'].includes(currentMonth.slice(5,7));
-                                const currentNominalRent = getTenantMonthlyRentForMonth(t.monthly_rent || 0, t.notes, currentMonth);
-                                const displayRent = isVacNow ? Math.round(currentNominalRent * 0.5) : currentNominalRent;
-                                const rowComrades = parseComradesFromNotes(t.notes);
-                                const rowComradeTotal = rowComrades.reduce((s, c) => s + (c.amount || 0), 0);
-
-                                return (
-                                    <Fragment key={t.tenant_id}>
-                                        <tr
-                                            className={`transition-colors group hover:bg-indigo-50/30 ${
-                                                isSelected ? 'bg-indigo-50/50' : ''
-                                            }`}
-                                        >
-                                            {/* Selection Checkbox */}
-                                            <td className="py-3 px-3 text-center">
-                                                <button
-                                                    onClick={() => toggleSelectTenant(t.tenant_id)}
-                                                    className="text-slate-400 hover:text-indigo-600 transition"
-                                                >
-                                                    {isSelected ? <FiCheckSquare size={15} className="text-indigo-600" /> : <FiSquare size={15} />}
-                                                </button>
-                                            </td>
-
-                                            {/* Row # */}
-                                            <td className="py-3 px-2 text-center font-bold text-slate-400 text-[11px]">
-                                                {(page - 1) * pageSize + idx + 1}
-                                            </td>
-
-                                            {/* Tenant & Identity */}
-                                            <td className="py-3 px-3.5">
-                                                <div className="flex items-center gap-2.5">
-                                                    <div className="relative flex-shrink-0">
-                                                        <TenantAvatar name={t.tenant_name} status={t.status} size={36} />
-                                                        {isNewToday && (
-                                                            <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white animate-pulse" />
-                                                        )}
-                                                    </div>
-                                                    <div className="min-w-0">
-                                                        <div className="flex items-center gap-1.5 flex-wrap">
-                                                            <button
-                                                                onClick={() => setDossierTenant(t)}
-                                                                className="font-black text-slate-900 hover:text-indigo-600 transition hover:underline text-left truncate text-xs sm:text-[13px]"
-                                                            >
-                                                                {t.tenant_name}
-                                                            </button>
-                                                            {t.is_on_vacation && (
-                                                                <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-700 border border-violet-200">
-                                                                    🏖️ Vacation
-                                                                </span>
-                                                            )}
-                                                            {isNewToday && (
-                                                                <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                                                                    NEW
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                        <p className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1 font-medium">
-                                                            <span>🪪 ID: {t.id_number || '—'}</span>
-                                                            <button
-                                                                onClick={() => setDossierTenant(t)}
-                                                                className="text-indigo-600 hover:underline font-bold ml-1"
-                                                            >
-                                                                [Dossier]
-                                                            </button>
-                                                        </p>
-                                                    </div>
-                                                </div>
-                                            </td>
-
-                                            {/* Unit & Property */}
-                                            <td className="py-3 px-3">
-                                                <div className="flex items-center gap-1 font-black text-slate-800">
-                                                    <span>🏠 {t.arms_units?.unit_name || '—'}</span>
-                                                    {tuList.length > 1 && (
-                                                        <span
-                                                            title={`Additional rooms: ${tuList.filter((tu: any) => !tu.is_primary).map((tu: any) => tu.arms_units?.unit_name).join(', ')}`}
-                                                            className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-black bg-purple-100 text-purple-700 border border-purple-200 cursor-help"
-                                                        >
-                                                            +{tuList.length - 1} rooms
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <p className="text-[10px] text-slate-400 mt-0.5 truncate font-medium">
-                                                    📍 {t.arms_locations?.location_name || '—'}
-                                                </p>
-                                            </td>
-
-                                            {/* Contact & Comms */}
-                                            <td className="py-3 px-3">
-                                                <div className="flex items-center gap-1.5 font-bold text-slate-700">
-                                                    <span>{t.phone || '—'}</span>
-                                                    {t.phone && (
-                                                        <button
-                                                            onClick={() => {
-                                                                navigator.clipboard.writeText(t.phone);
-                                                                toast.success('Phone copied to clipboard');
-                                                            }}
-                                                            title="Copy Phone"
-                                                            className="text-slate-400 hover:text-slate-600 transition"
-                                                        >
-                                                            <FiCopy size={11} />
-                                                        </button>
-                                                    )}
-                                                </div>
-                                                {t.email ? (
-                                                    <p className="text-[10px] text-slate-400 mt-0.5 truncate max-w-[130px]" title={t.email}>
-                                                        {t.email}
-                                                    </p>
-                                                ) : (
-                                                    <p className="text-[10px] text-slate-300 mt-0.5">No email</p>
-                                                )}
-                                            </td>
-
-                                            {/* Move-In Date */}
-                                            <td className="py-3 px-3 font-semibold text-slate-600">
-                                                <div>{t.move_in_date || '—'}</div>
-                                                <p className="text-[10px] text-slate-400 mt-0.5 font-medium">
-                                                    {formatTenure(t.move_in_date)}
-                                                </p>
-                                            </td>
-
-                                            {/* Monthly Rent & Deposit */}
-                                            <td className="py-3 px-3">
-                                                <div className="font-black text-slate-900">
-                                                    {fmt(displayRent)}
-                                                    {isVacNow && (
-                                                        <span className="ml-1 text-[9px] px-1 py-0.5 rounded bg-violet-100 text-violet-700 border border-violet-200">
-                                                            50%
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                {rowComrades.length > 0 && (
-                                                    <span className="text-[9px] text-amber-700 font-bold block" title={rowComrades.map(c => `${c.name || 'Comrade'}: +${fmt(c.amount)} from ${c.start_month || 'start'}`).join(', ')}>
-                                                        🤝 +{fmt(rowComradeTotal)} com
-                                                    </span>
-                                                )}
-                                                <p className="text-[10px] text-slate-400 mt-0.5 font-medium">
-                                                    Dep: {fmt(t.deposit_paid || 0)}
-                                                </p>
-                                            </td>
-
-                                            {/* FIFO Debt Balance */}
-                                            <td className="py-3 px-3">
-                                                {hasArrears || (tenantDetails[t.tenant_id]?.totalPenalty || 0) > 0 ? (
-                                                    <div>
-                                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-200">
-                                                            ⚠️ {fmt(realBalance)}
-                                                        </span>
-                                                        {(tenantDetails[t.tenant_id]?.totalPenalty || 0) > 0 && (
-                                                            <div className="mt-0.5">
-                                                                <span className="inline-flex items-center gap-0.5 text-[9px] font-black px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-200" title="Active late rent penalty">
-                                                                    ⚡ +{fmt(tenantDetails[t.tenant_id]?.totalPenalty)} pen
-                                                                </span>
-                                                            </div>
-                                                        )}
-                                                        <div className="mt-1">
-                                                            <MonthsBehindBadge moveInDate={t.move_in_date} arrears={realBalance} />
-                                                        </div>
-                                                    </div>
-                                                ) : (
-                                                    <div>
-                                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                                            ✓ Clear
-                                                        </span>
-                                                        <p className="text-[10px] text-slate-400 mt-0.5 font-medium">
-                                                            Paid: {fmt(tenantDetails[t.tenant_id]?.totalPaidAllTime || 0)}
-                                                        </p>
-                                                    </div>
-                                                )}
-                                            </td>
-
-                                            {/* Status */}
-                                            <td className="py-3 px-3 text-center">
-                                                <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black border ${
-                                                    t.status === 'Active'
-                                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                        : 'bg-slate-100 text-slate-500 border-slate-200'
-                                                }`}>
-                                                    {t.status === 'Active' ? 'Active' : 'Archived'}
-                                                </span>
-                                            </td>
-
-                                            {/* Actions */}
-                                            <td className="py-3 px-3 text-center">
-                                                <div className="flex items-center justify-center gap-1">
-                                                    {/* Toggle Expand FIFO Ledger */}
-                                                    <button
-                                                        onClick={() => toggleExpand(t.tenant_id)}
-                                                        title="Expand month-by-month FIFO ledger"
-                                                        className={`p-1.5 rounded-xl border transition ${
-                                                            isExpanded
-                                                                ? 'bg-indigo-600 text-white border-indigo-600'
-                                                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-indigo-50 hover:text-indigo-600'
-                                                        }`}
-                                                    >
-                                                        {isExpanded ? <FiChevronUp size={13} /> : <FiChevronDown size={13} />}
-                                                    </button>
-
-                                                    {/* Dossier Modal Trigger */}
-                                                    <button
-                                                        onClick={() => setDossierTenant(t)}
-                                                        title="Tenant Dossier & Statement"
-                                                        className="p-1.5 rounded-xl bg-slate-50 text-slate-600 border border-slate-200 hover:bg-indigo-50 hover:text-indigo-600 transition"
-                                                    >
-                                                        <FiFileText size={13} />
-                                                    </button>
-
-                                                    {/* Edit */}
-                                                    <button
-                                                        onClick={() => openEdit(t)}
-                                                        title="Edit Tenant"
-                                                        className="p-1.5 rounded-xl bg-slate-50 text-slate-600 border border-slate-200 hover:bg-indigo-50 hover:text-indigo-600 transition"
-                                                    >
-                                                        <FiEdit2 size={13} />
-                                                    </button>
-
-                                                    {/* WhatsApp */}
-                                                    {t.phone && (
-                                                        <a
-                                                            href={`https://wa.me/${t.phone.replace(/^0/, '254').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                                                                hasArrears
-                                                                    ? `Dear ${t.tenant_name}, your rent balance for Unit ${t.arms_units?.unit_name || ''} is ${fmt(realBalance)}. Kindly clear this balance promptly via M-Pesa. Thank you!`
-                                                                    : `Hello ${t.tenant_name}, greetings from your property management team at ${t.arms_locations?.location_name || 'ARMS'}.`
-                                                            )}`}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
-                                                            title="WhatsApp Tenant"
-                                                            className="p-1.5 rounded-xl text-white shadow-sm transition hover:scale-105"
-                                                            style={{ background: 'linear-gradient(135deg, #10b981, #059669)' }}
-                                                        >
-                                                            <FiSend size={12} />
-                                                        </a>
-                                                    )}
-
-                                                    {/* Move Out */}
-                                                    {t.status === 'Active' && (
-                                                        <button
-                                                            onClick={() => handleDeactivate(t.tenant_id, t.tenant_name)}
-                                                            title="Move Out (Archive Tenant)"
-                                                            className="p-1.5 rounded-xl bg-slate-50 text-slate-400 border border-slate-200 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition"
-                                                        >
-                                                            <FiUserX size={13} />
-                                                        </button>
-                                                    )}
-
-                                                    {/* Permanently Delete (only for Archived/Inactive) */}
-                                                    {t.status !== 'Active' && (
-                                                        <button
-                                                            onClick={() => handleDeletePermanently(t.tenant_id, t.tenant_name)}
-                                                            title="Permanently Delete Tenant"
-                                                            className="p-1.5 rounded-xl bg-rose-50 text-rose-500 border border-rose-200 hover:bg-rose-600 hover:text-white hover:border-rose-600 transition"
-                                                        >
-                                                            <FiTrash2 size={13} />
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            </td>
-                                        </tr>
-
-                                        {/* ── Expandable Month-by-Month FIFO Ledger Row ── */}
-                                        {isExpanded && (() => {
-                                            const details = tenantDetails[t.tenant_id];
-                                            const months = details?.allMonths || [];
-                                            const totalPaid = details?.totalPaidAllTime || 0;
-                                            const totalUnpaid = details?.totalUnpaid || 0;
-                                            const pastArrears = months.filter((m: any) => m.month < currentMonth && m.balance > 0).reduce((s: number, m: any) => s + m.balance, 0);
-                                            const currentDue = months.filter((m: any) => m.month === currentMonth).reduce((s: number, m: any) => s + m.balance, 0);
-
-                                            return (
-                                                <tr key={`exp-${t.tenant_id}`}>
-                                                    <td colSpan={10} className="p-0 bg-slate-50">
-                                                        <div className="p-5 border-t border-b border-indigo-200 bg-gradient-to-b from-indigo-50/50 to-slate-50 space-y-4">
-                                                            {/* Summary Cards */}
-                                                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                                                                <div className="rounded-2xl p-3 border bg-white border-emerald-200 shadow-sm">
-                                                                    <p className="text-[10px] font-black text-emerald-700 uppercase">💵 Total Paid All-Time</p>
-                                                                    <p className="text-sm font-black text-emerald-900 mt-0.5">{fmt(totalPaid)}</p>
-                                                                </div>
-                                                                <div className="rounded-2xl p-3 border bg-white border-amber-200 shadow-sm">
-                                                                    <p className="text-[10px] font-black text-amber-700 uppercase">⏰ Prior Months Arrears</p>
-                                                                    <p className="text-sm font-black text-amber-900 mt-0.5">{fmt(pastArrears)}</p>
-                                                                </div>
-                                                                <div className="rounded-2xl p-3 border bg-white border-blue-200 shadow-sm">
-                                                                    <p className="text-[10px] font-black text-blue-700 uppercase">📅 Current Month Due</p>
-                                                                    <p className="text-sm font-black text-blue-900 mt-0.5">{fmt(currentDue)}</p>
-                                                                </div>
-                                                                <div className={`rounded-2xl p-3 border shadow-sm ${totalUnpaid > 0 ? 'bg-white border-rose-200' : 'bg-white border-emerald-200'}`}>
-                                                                    <p className={`text-[10px] font-black uppercase ${totalUnpaid > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
-                                                                        🏦 Final Owed Balance
-                                                                    </p>
-                                                                    <p className={`text-sm font-black mt-0.5 ${totalUnpaid > 0 ? 'text-rose-900' : 'text-emerald-900'}`}>
-                                                                        {fmt(totalUnpaid)}
-                                                                    </p>
-                                                                </div>
-                                                            </div>
-
-                                                            {/* Monthly Breakdown Table */}
-                                                            <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm">
-                                                                <table className="w-full text-xs">
-                                                                    <thead>
-                                                                        <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-black uppercase tracking-wider text-slate-500">
-                                                                            <th className="px-3.5 py-2.5 text-left">Billing Period</th>
-                                                                            <th className="px-3.5 py-2.5 text-right">Rent Due</th>
-                                                                            <th className="px-3.5 py-2.5 text-right">FIFO Paid</th>
-                                                                            <th className="px-3.5 py-2.5 text-right">Month Balance</th>
-                                                                            <th className="px-3.5 py-2.5 text-center">Status</th>
-                                                                        </tr>
-                                                                    </thead>
-                                                                    <tbody className="divide-y divide-slate-100">
-                                                                        {months.length === 0 ? (
-                                                                            <tr>
-                                                                                <td colSpan={5} className="text-center py-4 text-slate-400">
-                                                                                    No historical bills found
-                                                                                </td>
-                                                                            </tr>
-                                                                        ) : months.map((m: any, mi: number) => {
-                                                                            const isPaid = m.status === 'Paid';
-                                                                            const isCurrent = m.month === currentMonth;
-                                                                            return (
-                                                                                <tr key={mi} className={`hover:bg-slate-50/60 ${isPaid ? 'bg-emerald-50/30' : isCurrent ? 'bg-blue-50/30' : ''}`}>
-                                                                                    <td className="px-3.5 py-2.5 font-bold text-slate-800">
-                                                                                        {new Date(m.month + '-01').toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
-                                                                                        {m.isVacation && <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-700 font-bold">🏖️ 50%</span>}
-                                                                                        {isCurrent && <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 font-bold">CURRENT</span>}
-                                                                                    </td>
-                                                                                    <td className="px-3.5 py-2.5 text-right font-semibold text-slate-700">{fmt(m.rent)}</td>
-                                                                                    <td className="px-3.5 py-2.5 text-right font-black text-emerald-600">{fmt(m.paid)}</td>
-                                                                                    <td className={`px-3.5 py-2.5 text-right font-black ${m.balance > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-                                                                                        {m.balance > 0 ? fmt(m.balance) : '✓ Clear'}
-                                                                                    </td>
-                                                                                    <td className="px-3.5 py-2.5 text-center">
-                                                                                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black border ${
-                                                                                            isPaid ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
-                                                                                            m.status === 'Partial' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                                                                                            m.status === 'Unbilled' ? 'bg-slate-50 text-slate-500 border-slate-200' :
-                                                                                            'bg-rose-50 text-rose-700 border-rose-200'
-                                                                                        }`}>
-                                                                                            {m.status}
-                                                                                        </span>
-                                                                                    </td>
-                                                                                </tr>
-                                                                            );
-                                                                        })}
-                                                                    </tbody>
-                                                                </table>
-                                                            </div>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })()}
-                                    </Fragment>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                </div>
-
-                {/* ── Pagination Deck ── */}
-                {filtered.length > 0 && (
-                    <div className="p-4 bg-slate-50/80 border-t border-slate-200/90 flex items-center justify-between flex-wrap gap-3">
-                        <div className="text-xs text-slate-500 font-medium">
-                            Showing <span className="font-black text-slate-800">{(page - 1) * pageSize + 1}</span> to{' '}
-                            <span className="font-black text-slate-800">{Math.min(page * pageSize, filtered.length)}</span> of{' '}
-                            <span className="font-black text-slate-800">{filtered.length}</span> tenants
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                            <button
-                                onClick={() => setPage(p => Math.max(1, p - 1))}
-                                disabled={page === 1}
-                                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-30 transition"
-                            >
-                                <FiChevronLeft size={14} />
-                            </button>
-
-                            <span className="px-3 py-1 text-xs font-black text-slate-700">
-                                Page {page} of {totalPages}
-                            </span>
-
-                            <button
-                                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                                disabled={page === totalPages}
-                                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-30 transition"
-                            >
-                                <FiChevronRight size={14} />
-                            </button>
-                        </div>
-                    </div>
+            <UltraTenantsDataGrid
+                tenants={tenants}
+                filteredTenants={filtered}
+                paginatedTenants={paginated}
+                tenantBalances={tenantBalances}
+                tenantDetails={tenantDetails}
+                tenantUnitsMap={tenantUnitsMap}
+                activeCount={activeTenants.length}
+                arrearsCount={withArrearsTenants.length}
+                clearCount={clearTenantsCount}
+                clustersCount={locationStats.length}
+                vacationCount={vacationTenants.length}
+                activeTab={activeTab}
+                onTabChange={(t) => {
+                    setActiveTab(t);
+                    setSubPage(1);
+                }}
+                arrearsFilter={arrearsFilter}
+                onArrearsFilterChange={(val) => {
+                    setArrearsFilter(val);
+                    setPage(1);
+                }}
+                statusFilter={statusFilter}
+                onStatusFilterChange={(val) => {
+                    setStatusFilter(val);
+                    setPage(1);
+                }}
+                sortBy={sortBy}
+                sortAsc={sortAsc}
+                onSortChange={handleSortColumn}
+                page={safePage}
+                pageSize={pageSize}
+                totalPages={totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(next) => {
+                    setPageSize(next);
+                    setPage(1);
+                }}
+                selectedIds={selectedIds}
+                allPaginatedSelected={allPaginatedSelected}
+                onToggleSelectAll={toggleSelectAllPaginated}
+                onToggleSelectOne={toggleSelectTenant}
+                expandedTenants={expandedTenants}
+                onToggleExpand={toggleExpand}
+                onOpenDossier={(t) => setDossierTenant(t)}
+                onOpenEdit={(t) => openEdit(t)}
+                onDeactivate={handleDeactivate}
+                onDeletePermanently={handleDeletePermanently}
+                renderAvatar={(name, status, size) => <TenantAvatar name={name} status={status} size={size} />}
+                renderMonthsBehindBadge={(moveInDate, arrears) => (
+                    <MonthsBehindBadge moveInDate={moveInDate} arrears={arrears} />
                 )}
-            </div>
+                formatTenure={formatTenure}
+                currentMonth={currentMonth}
+                today={today}
+            />
 
             {/* ══════════════════════════════════════════════════════════════════════
                 10. FLOATING BULK SELECTION DOCK (WHEN ROWS ARE SELECTED)
