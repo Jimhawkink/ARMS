@@ -410,13 +410,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             }
         };
 
+        const onLocSync = (e: Event) => {
+            const detail = (e as CustomEvent<number | null>).detail;
+            setSelectedLocation(detail ?? null);
+        };
+
         document.addEventListener('fullscreenchange', onFs);
         document.addEventListener('mousedown', onDocClick);
         window.addEventListener('keydown', onKey);
+        window.addEventListener('arms-location-sync', onLocSync);
         return () => {
             document.removeEventListener('fullscreenchange', onFs);
             document.removeEventListener('mousedown', onDocClick);
             window.removeEventListener('keydown', onKey);
+            window.removeEventListener('arms-location-sync', onLocSync);
         };
     }, []);
 

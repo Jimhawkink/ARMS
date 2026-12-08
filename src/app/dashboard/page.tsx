@@ -62,13 +62,11 @@ import {
     LuLandmark,
     LuMapPin,
     LuMessageSquare,
-    LuPercent,
     LuPhone,
     LuPlus,
     LuRefreshCw,
     LuSearch,
     LuSend,
-    LuShield,
     LuShieldAlert,
     LuSlidersHorizontal,
     LuSmartphone,
@@ -311,6 +309,7 @@ export default function DashboardPage() {
         setGridPage(1);
         if (locId) localStorage.setItem('arms_location', String(locId));
         else localStorage.removeItem('arms_location');
+        window.dispatchEvent(new CustomEvent('arms-location-sync', { detail: locId }));
         loadData(locId);
     };
 
