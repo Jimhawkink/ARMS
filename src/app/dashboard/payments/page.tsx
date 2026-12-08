@@ -1,26 +1,74 @@
 'use client';
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useRouter } from 'next/navigation';
+
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
-    getPayments, recordPayment, deletePayment, updatePaymentNotes, updatePaymentFull,
-    getTenants, getLocations, getMpesaTransactions, getKcbStkRequests, autoMatchMpesa, autoMatchAllUnmatched,
-    c2bSupabase, getAccumulatedArrearsForTenant, isVacationMonth, getTenantPenaltyBalance, getActivePenaltiesMap,
-    supabase
+    getPayments,
+    deletePayment,
+    updatePaymentFull,
+    getTenants,
+    getLocations,
+    getMpesaTransactions,
+    getKcbStkRequests,
+    getActivePenaltiesMap,
+    getSettings,
+    supabase,
 } from '@/lib/supabase';
 import toast from 'react-hot-toast';
 import {
-    FiPlus, FiRefreshCw, FiCheck, FiLink, FiDollarSign, FiCreditCard, FiSmartphone,
-    FiClock, FiFileText, FiPrinter, FiEdit2, FiTrash2, FiX, FiAlertTriangle, FiSave,
-    FiSend, FiZap, FiSearch, FiFilter, FiCalendar, FiChevronLeft, FiChevronRight,
-    FiCopy, FiEye, FiSliders, FiPieChart, FiTrendingUp, FiActivity
+    FiPlus,
+    FiEdit2,
+    FiTrash2,
+    FiX,
+    FiCalendar,
+    FiChevronLeft,
+    FiChevronRight,
+    FiSmartphone,
 } from 'react-icons/fi';
+import {
+    LuArrowUpDown,
+    LuBuilding2,
+    LuCalendar,
+    LuCheck,
+    LuCreditCard,
+    LuDollarSign,
+    LuFileSpreadsheet,
+    LuFileText,
+    LuLayers,
+    LuRefreshCw,
+    LuSearch,
+    LuShield,
+    LuSmartphone,
+    LuSparkles,
+    LuTrendingUp,
+    LuWallet,
+    LuX,
+    LuZap,
+} from 'react-icons/lu';
 import RentReceipt from '@/components/RentReceipt';
-import VacationBanner from '@/components/VacationBanner';
 import PaymentModal from '@/components/PaymentModal';
 import AddChargeModal from '@/components/AddChargeModal';
 import { topProgress } from '@/components/TopProgressBar';
+import { UltraHeroCard } from '@/components/dashboard/UltraHeroCard';
+import { AuroraSelect, type AuroraSelectOption } from '@/components/ui/AuroraSelect';
 import {
-    Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement
+    UltraPaymentsDataGrid,
+    type PaymentTabKey,
+    type PaymentSortKey,
+} from '@/components/payments/UltraPaymentsDataGrid';
+import {
+    exportPaymentsToExcel,
+    exportPaymentsToPDF,
+    type PaymentExportRow,
+} from '@/lib/exportPortfolioDocs';
+import type { OrgProfileMeta } from '@/lib/exportTenantsExcel';
+import {
+    Chart as ChartJS,
+    ArcElement,
+    Tooltip,
+    Legend,
+    CategoryScale,
+    LinearScale,
+    BarElement,
 } from 'chart.js';
 import { Doughnut, Bar } from 'react-chartjs-2';
 
@@ -41,121 +89,72 @@ const cleanNoteDisplay = (notes: string) =>
         .replace(/\[CurrentRentPaid:[^\]]+\]/g, '')
         .replace(/\[BillsCleared:[^\]]+\]/g, '')
         .replace(/\[ArrearMonths:[^\]]+\]/g, '')
+        .replace(/\[PenaltyCleared:[^\]]+\]/g, '')
         .replace(/\[Credit:[^\]]+\]/g, '')
         .trim();
 
 const buildWhatsAppLink = (phone: string, name: string, amount: number, months: string[]) => {
-    const fmt = (n: number) => `Ksh ${n.toLocaleString()}`;
-    const monthLabels = months.map(m => {
-        try { return new Date(m + '-01').toLocaleDateString('en-US', { month: 'long', year: 'numeric' }); }
-        catch { return m; }
+    const fmtKsh = (n: number) => `Ksh ${n.toLocaleString()}`;
+    const monthLabels = months.map((m) => {
+        try {
+            return new Date(m + '-01').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+        } catch {
+            return m;
+        }
     });
     const msg = [
         `🏠 *ARMS Rent Payment Confirmation*`,
         `━━━━━━━━━━━━━━━━`,
         `Dear *${name}*,`,
         ``,
-        `Your rent payment of *${fmt(amount)}* has been successfully recorded.`,
+        `Your rent payment of *${fmtKsh(amount)}* has been successfully recorded.`,
         `📅 Allocation Period: ${monthLabels.join(', ') || 'Current Month'}`,
         ``,
         `Thank you for paying on time! 🙏`,
         `━━━━━━━━━━━━━━━━`,
-        `📞 Alpha Rental Management System`
+        `📞 Alpha Rental Management System`,
     ].join('\n');
     const wap = phone.replace(/^0/, '254').replace(/[^0-9]/g, '');
     return `https://wa.me/${wap}?text=${encodeURIComponent(msg)}`;
 };
 
-const COL = {
-    date: { bg: '#eef2ff', text: '#4338ca', head: '#c7d2fe' },
-    tenant: { bg: '#f8fafc', text: '#1e293b', head: '#e2e8f0' },
-    location: { bg: '#f1f5f9', text: '#475569', head: '#e2e8f0' },
-    month: { bg: '#faf5ff', text: '#7c3aed', head: '#e9d5ff' },
-    totalPaid: { bg: '#f0fdf4', text: '#15803d', head: '#bbf7d0' },
-    arrearsPaid: { bg: '#fff7ed', text: '#c2410c', head: '#fed7aa' },
-    currentRent: { bg: '#eff6ff', text: '#1d4ed8', head: '#bfdbfe' },
-    arrearsRem: { bg: '#fef9c3', text: '#92400e', head: '#fde68a' },
-    method: { bg: '#f0fdfa', text: '#0f766e', head: '#99f6e4' },
-    receipt: { bg: '#fafafa', text: '#6b7280', head: '#f3f4f6' },
-    by: { bg: '#fafafa', text: '#9ca3af', head: '#f3f4f6' },
-    actions: { bg: '#f5f3ff', text: '#6d28d9', head: '#ddd6fe' },
-};
+const fmt = (n: number) => `KES ${(n || 0).toLocaleString('en-KE')}`;
 
-const fmt = (n: number) => `Ksh ${(n || 0).toLocaleString('en-KE')}`;
+const isKcbPayment = (p: any) =>
+    p.payment_method === 'KCB Buni' ||
+    p.payment_method === 'KCB' ||
+    p.payment_method === 'stk_push' ||
+    p.payment_method?.startsWith('KCB') ||
+    p.recorded_by === 'KCB Buni STK Auto';
 
-/* ─── Compact Sleek KPI Card (Exact Reference Proportions: ~88px height, 7 in a row) ─── */
-interface CompactKpiCardProps {
-    icon: string;
-    label: string;
-    value: string | number;
-    sub: string;
-    gradient: string;
-    shadowColor: string;
-    pulse?: boolean;
-}
+const isMpesaDirect = (p: any) =>
+    (p.payment_method === 'M-Pesa' || p.payment_method?.startsWith('Jenga')) && !isKcbPayment(p);
 
-function CompactKpiCard({
-    icon,
-    label,
-    value,
-    sub,
-    gradient,
-    shadowColor,
-    pulse = false
-}: CompactKpiCardProps) {
-    return (
-        <div
-            className="relative overflow-hidden rounded-2xl p-3 sm:p-3.5 text-white transition-all duration-300 select-none min-h-[86px] sm:min-h-[92px] flex flex-col justify-between hover:-translate-y-1"
-            style={{
-                background: gradient,
-                boxShadow: `0 8px 22px -6px ${shadowColor}`,
-            }}
-        >
-            {/* Subtle glass watermark circle */}
-            <div className="absolute -right-3 -bottom-3 w-16 h-16 rounded-full bg-white/10 pointer-events-none" />
-
-            {/* Top row: Icon + Label in All Caps */}
-            <div className="relative z-10 flex items-center justify-between gap-1">
-                <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-xs sm:text-sm flex-shrink-0">{icon}</span>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-white/90 truncate leading-none">
-                        {label}
-                    </span>
-                </div>
-                {pulse && (
-                    <span className="flex h-2 w-2 flex-shrink-0">
-                        <span className="animate-ping absolute inline-flex h-2 w-2 rounded-full bg-white opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-white"></span>
-                    </span>
-                )}
-            </div>
-
-            {/* Middle row: Big bold punchy value */}
-            <div className="relative z-10 my-0.5">
-                <p className="text-lg sm:text-xl font-black text-white tracking-tight leading-tight drop-shadow-sm font-sans truncate">
-                    {value}
-                </p>
-            </div>
-
-            {/* Bottom row: Subtitle text */}
-            <div className="relative z-10 flex items-center justify-between text-[10px] text-white/80 font-medium leading-none">
-                <span className="truncate">{sub}</span>
-            </div>
-        </div>
-    );
-}
+const isBankPayment = (p: any) =>
+    p.payment_method === 'Bank Transfer' ||
+    p.payment_method?.includes('Equitel') ||
+    p.payment_method === 'Cheque';
 
 // ══════════════════════════════════════════════════════════════
-// SHA-STYLE MATERIAL DATE PICKER
+// EXECUTIVE AURORA DATE PICKER MODAL
 // ══════════════════════════════════════════════════════════════
 const DAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MONTHS_LONG = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+];
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function MaterialDatePicker({
-    value, onConfirm, onCancel, label,
+    value,
+    onConfirm,
+    onCancel,
+    label,
 }: {
-    value: string; onConfirm: (d: string) => void; onCancel: () => void; label: string;
+    value: string;
+    onConfirm: (d: string) => void;
+    onCancel: () => void;
+    label: string;
 }) {
     const today = new Date();
     const init = value ? new Date(value + 'T12:00:00') : today;
@@ -167,7 +166,7 @@ function MaterialDatePicker({
 
     const daysInMonth = (y: number, m: number) => new Date(y, m + 1, 0).getDate();
     const firstDay = (y: number, m: number) => new Date(y, m, 1).getDay();
-    const years = Array.from({ length: 200 }, (_, i) => 1950 + i);
+    const years = Array.from({ length: 120 }, (_, i) => 1960 + i);
 
     useEffect(() => {
         if (mode === 'year' && yearListRef.current) {
@@ -192,9 +191,7 @@ function MaterialDatePicker({
         today.getMonth() === viewMonth &&
         today.getDate() === d;
 
-    const selectDay = (d: number) => {
-        setSelected(new Date(viewYear, viewMonth, d));
-    };
+    const selectDay = (d: number) => setSelected(new Date(viewYear, viewMonth, d));
 
     const confirmDate = () => {
         if (!selected) return;
@@ -210,33 +207,50 @@ function MaterialDatePicker({
     const selDow = selected ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][selected.getDay()] : '';
 
     return (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fadeIn">
-            <div className="bg-white rounded-3xl shadow-2xl overflow-hidden w-[330px] select-none">
-                <div className="bg-indigo-600 px-6 pt-5 pb-4">
-                    <p className="text-indigo-200 text-xs font-semibold uppercase tracking-widest mb-1">{label}</p>
+        <div
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-[#071b45]/60 backdrop-blur-md animate-fadeIn p-3"
+            onClick={onCancel}
+        >
+            <div
+                className="bg-white rounded-[28px] border-2 border-white shadow-[0_24px_70px_rgba(7,27,69,0.45)] overflow-hidden w-[340px] select-none animate-scaleUp"
+                onClick={(e) => e.stopPropagation()}
+            >
+                <div
+                    className="px-6 pt-5 pb-4 text-white"
+                    style={{ background: 'linear-gradient(125deg, #071b45 0%, #1d4ed8 55%, #059669 100%)' }}
+                >
+                    <p className="text-emerald-200 text-[10px] font-black uppercase tracking-widest mb-1">{label}</p>
                     <button
-                        onClick={() => setMode(m => m === 'calendar' ? 'year' : 'calendar')}
-                        className="text-white text-3xl font-black leading-none hover:opacity-80 transition"
+                        type="button"
+                        onClick={() => setMode((m) => (m === 'calendar' ? 'year' : 'calendar'))}
+                        className="text-white text-3xl font-black leading-none hover:opacity-85 transition"
                     >
-                        {selected
-                            ? <span>{selDow}, {selMonth} {selDay}</span>
-                            : <span className="text-indigo-300 text-xl">Select a date</span>
-                        }
+                        {selected ? (
+                            <span>
+                                {selDow}, {selMonth} {selDay}
+                            </span>
+                        ) : (
+                            <span className="text-indigo-200 text-xl">Select a date</span>
+                        )}
                     </button>
-                    <p className="text-indigo-200 text-sm font-bold mt-0.5">{selYear || viewYear}</p>
+                    <p className="text-indigo-100 text-xs font-bold mt-1">{selYear || viewYear}</p>
                 </div>
 
                 {mode === 'year' ? (
                     <div ref={yearListRef} className="h-64 overflow-y-auto px-4 py-2">
-                        {years.map(y => (
+                        {years.map((y) => (
                             <button
                                 key={y}
                                 data-year={y}
-                                onClick={() => { setViewYear(y); setMode('calendar'); }}
+                                type="button"
+                                onClick={() => {
+                                    setViewYear(y);
+                                    setMode('calendar');
+                                }}
                                 className={`w-full text-center py-2 rounded-xl text-sm font-bold transition ${
                                     y === viewYear
-                                        ? 'text-indigo-700 text-lg bg-indigo-50'
-                                        : 'text-gray-600 hover:bg-gray-50'
+                                        ? 'text-white bg-gradient-to-r from-indigo-600 to-emerald-600 shadow-xs'
+                                        : 'text-slate-600 hover:bg-indigo-50'
                                 }`}
                             >
                                 {y}
@@ -244,24 +258,41 @@ function MaterialDatePicker({
                         ))}
                     </div>
                 ) : (
-                    <div className="px-4 pt-3 pb-2">
+                    <div className="px-4 pt-3.5 pb-2.5">
                         <div className="flex items-center justify-between mb-3">
                             <button
-                                onClick={() => { if (viewMonth === 0) { setViewMonth(11); setViewYear(y => y - 1); } else setViewMonth(m => m - 1); }}
-                                className="w-8 h-8 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-600 transition"
+                                type="button"
+                                onClick={() => {
+                                    if (viewMonth === 0) {
+                                        setViewMonth(11);
+                                        setViewYear((y) => y - 1);
+                                    } else {
+                                        setViewMonth((m) => m - 1);
+                                    }
+                                }}
+                                className="w-8 h-8 rounded-full bg-slate-50 hover:bg-indigo-50 hover:text-indigo-600 flex items-center justify-center text-slate-600 transition"
                             >
                                 <FiChevronLeft size={16} />
                             </button>
                             <button
+                                type="button"
                                 onClick={() => setMode('year')}
-                                className="text-sm font-bold text-gray-800 hover:text-indigo-600 transition flex items-center gap-1"
+                                className="text-sm font-black text-slate-800 hover:text-indigo-600 transition flex items-center gap-1"
                             >
                                 {MONTHS_LONG[viewMonth]} {viewYear}
-                                <span className="text-gray-400 text-xs">▾</span>
+                                <span className="text-slate-400 text-xs">▾</span>
                             </button>
                             <button
-                                onClick={() => { if (viewMonth === 11) { setViewMonth(0); setViewYear(y => y + 1); } else setViewMonth(m => m + 1); }}
-                                className="w-8 h-8 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-600 transition"
+                                type="button"
+                                onClick={() => {
+                                    if (viewMonth === 11) {
+                                        setViewMonth(0);
+                                        setViewYear((y) => y + 1);
+                                    } else {
+                                        setViewMonth((m) => m + 1);
+                                    }
+                                }}
+                                className="w-8 h-8 rounded-full bg-slate-50 hover:bg-indigo-50 hover:text-indigo-600 flex items-center justify-center text-slate-600 transition"
                             >
                                 <FiChevronRight size={16} />
                             </button>
@@ -269,7 +300,9 @@ function MaterialDatePicker({
 
                         <div className="grid grid-cols-7 mb-1">
                             {DAYS.map((d, i) => (
-                                <div key={i} className="text-center text-[11px] font-bold text-gray-400 py-1">{d}</div>
+                                <div key={i} className="text-center text-[11px] font-extrabold text-slate-400 py-1">
+                                    {d}
+                                </div>
                             ))}
                         </div>
 
@@ -278,14 +311,20 @@ function MaterialDatePicker({
                                 <div key={i} className="flex items-center justify-center h-9">
                                     {d !== null && (
                                         <button
+                                            type="button"
                                             onClick={() => selectDay(d)}
-                                            className={`w-9 h-9 rounded-full text-sm font-semibold transition ${
+                                            className={`w-9 h-9 rounded-full text-xs font-black transition ${
                                                 isSelected(d)
-                                                    ? 'bg-indigo-600 text-white font-bold shadow'
+                                                    ? 'text-white shadow-md'
                                                     : isToday(d)
-                                                    ? 'border-2 border-indigo-500 text-indigo-700 font-bold hover:bg-indigo-50'
-                                                    : 'text-gray-700 hover:bg-gray-100'
+                                                    ? 'border-2 border-emerald-500 text-emerald-700 hover:bg-emerald-50'
+                                                    : 'text-slate-700 hover:bg-indigo-50'
                                             }`}
+                                            style={
+                                                isSelected(d)
+                                                    ? { background: 'linear-gradient(135deg, #4f46e5, #059669)' }
+                                                    : undefined
+                                            }
                                         >
                                             {d}
                                         </button>
@@ -296,168 +335,106 @@ function MaterialDatePicker({
                     </div>
                 )}
 
-                <div className="flex justify-end gap-2 px-5 py-3 border-t border-gray-100">
-                    <button onClick={onCancel} className="px-5 py-2 text-sm font-bold text-gray-500 hover:text-gray-700 hover:bg-gray-50 rounded-xl transition">
+                <div className="flex justify-end gap-2 px-5 py-3 bg-slate-50/70 border-t border-slate-100">
+                    <button
+                        type="button"
+                        onClick={onCancel}
+                        className="px-4 py-2 text-xs font-black text-slate-500 hover:text-slate-800 hover:bg-white rounded-full transition"
+                    >
                         CANCEL
                     </button>
-                    <button onClick={confirmDate} disabled={!selected} className={`px-5 py-2 text-sm font-bold rounded-xl transition ${selected ? 'text-indigo-600 hover:bg-indigo-50' : 'text-gray-300 cursor-not-allowed'}`}>
-                        OK
+                    <button
+                        type="button"
+                        onClick={confirmDate}
+                        disabled={!selected}
+                        className={`px-5 py-2 text-xs font-black rounded-full transition ${
+                            selected
+                                ? 'bg-gradient-to-r from-indigo-600 to-emerald-600 text-white shadow-sm hover:opacity-95'
+                                : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                        }`}
+                    >
+                        APPLY DATE
                     </button>
                 </div>
-            </div>
-        </div>
-    );
-}
-
-// ══════════════════════════════════════════════════════════════
-// PAGINATION COMPONENT
-// ══════════════════════════════════════════════════════════════
-function Pagination({
-    total, page, perPage, onPage, onPerPage,
-}: {
-    total: number; page: number; perPage: number;
-    onPage: (p: number) => void; onPerPage: (n: number) => void;
-}) {
-    const totalPages = Math.max(1, Math.ceil(total / perPage));
-    const from = total === 0 ? 0 : (page - 1) * perPage + 1;
-    const to = Math.min(page * perPage, total);
-
-    const range: (number | '...')[] = [];
-    const addPage = (p: number) => { if (!range.includes(p)) range.push(p); };
-    addPage(1);
-    for (let p = Math.max(2, page - 2); p <= Math.min(totalPages - 1, page + 2); p++) addPage(p);
-    if (totalPages > 1) addPage(totalPages);
-    const pages: (number | '...')[] = [];
-    let prev = 0;
-    for (const p of range as number[]) {
-        if (prev && p - prev > 1) pages.push('...');
-        pages.push(p);
-        prev = p;
-    }
-
-    return (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 bg-white border-t border-slate-100">
-            <div className="flex items-center gap-3">
-                <span className="text-xs text-slate-500 font-medium">
-                    Showing <span className="font-bold text-slate-700">{from}–{to}</span> of{' '}
-                    <span className="font-bold text-indigo-600">{total.toLocaleString()}</span> records
-                </span>
-                <div className="flex items-center gap-1.5">
-                    <span className="text-xs text-slate-400">Rows:</span>
-                    {[15, 25, 50, 100].map(n => (
-                        <button key={n} onClick={() => { onPerPage(n); onPage(1); }}
-                            className={`px-2 py-0.5 rounded-lg text-xs font-bold transition ${
-                                perPage === n ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                            }`}>
-                            {n}
-                        </button>
-                    ))}
-                </div>
-            </div>
-
-            <div className="flex items-center gap-1">
-                <button onClick={() => onPage(1)} disabled={page === 1}
-                    className="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold text-slate-500 hover:bg-slate-100 disabled:opacity-30 transition">«</button>
-                <button onClick={() => onPage(page - 1)} disabled={page === 1}
-                    className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-slate-100 disabled:opacity-30 transition text-slate-500">
-                    <FiChevronLeft size={13} />
-                </button>
-
-                {pages.map((p, i) =>
-                    p === '...'
-                        ? <span key={`e${i}`} className="w-6 text-center text-xs text-slate-400 font-bold">…</span>
-                        : <button key={p} onClick={() => onPage(p as number)}
-                            className={`w-7 h-7 rounded-lg text-xs font-bold transition ${
-                                page === p ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'
-                            }`}>
-                            {p}
-                        </button>
-                )}
-
-                <button onClick={() => onPage(page + 1)} disabled={page === totalPages}
-                    className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-slate-100 disabled:opacity-30 transition text-slate-500">
-                    <FiChevronRight size={13} />
-                </button>
-                <button onClick={() => onPage(totalPages)} disabled={page === totalPages}
-                    className="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold text-slate-500 hover:bg-slate-100 disabled:opacity-30 transition">»</button>
             </div>
         </div>
     );
 }
 
 export default function PaymentsPage() {
-    const router = useRouter();
-
     const [payments, setPayments] = useState<any[]>([]);
     const [tenants, setTenants] = useState<any[]>([]);
     const [locations, setLocations] = useState<any[]>([]);
-    const [mpesaTxns, setMpesaTxns] = useState<any[]>([]);
     const [kcbRequests, setKcbRequests] = useState<any[]>([]);
     const [penaltyBalances, setPenaltyBalances] = useState<Record<number, { total: number; count: number; total_debt?: number }>>({});
+    const [advanceBillsMap, setAdvanceBillsMap] = useState<Record<number, { amount_paid: number; month: string; status: string }>>({});
+    const [orgProfile, setOrgProfile] = useState<OrgProfileMeta>({});
     const [loading, setLoading] = useState(true);
+    const [exporting, setExporting] = useState(false);
+
+    // Modals
     const [showPayModal, setShowPayModal] = useState(false);
+    const [payModalInitialMethod, setPayModalInitialMethod] = useState<string>('Cash');
     const [showAddChargeModal, setShowAddChargeModal] = useState(false);
     const [addChargeTenantId, setAddChargeTenantId] = useState<number | null>(null);
     const [locationId, setLocationId] = useState<number | null>(null);
     const [showReceipt, setShowReceipt] = useState<any>(null);
     const [editingPayment, setEditingPayment] = useState<any>(null);
     const [editForm, setEditForm] = useState({
-        amount: '', payment_method: 'Cash', payment_month: '',
-        mpesa_receipt: '', mpesa_phone: '', reference_no: '', notes_display: '',
+        amount: '',
+        payment_method: 'Cash',
+        payment_month: '',
+        mpesa_receipt: '',
+        mpesa_phone: '',
+        reference_no: '',
+        notes_display: '',
     });
     const [deletingPayment, setDeletingPayment] = useState<any>(null);
     const [actionLoading, setActionLoading] = useState(false);
 
-    // ── Table Column Headers (Matching Penalties/Billing Grid Theme) ─────────
-    const paymentTableHeaders = [
-        { label: '📅 Date & Time', bg: '#f8fafc', color: '#64748b', align: 'left' },
-        { label: '👤 Tenant Folio', bg: '#eef2ff', color: '#4338ca', align: 'left' },
-        { label: '🏠 Location', bg: '#f0fdfa', color: '#0f766e', align: 'left' },
-        { label: '📅 Month', bg: '#faf5ff', color: '#7e22ce', align: 'left' },
-        { label: '💵 Total Paid', bg: '#ecfdf5', color: '#047857', align: 'right' },
-        { label: '⏳ Arrears Paid', bg: '#fff7ed', color: '#c2410c', align: 'right' },
-        { label: '🏠 Current Rent', bg: '#eff6ff', color: '#1d4ed8', align: 'right' },
-        { label: '💰 Prepayment / Advance', bg: '#f0fdf4', color: '#15803d', align: 'center' },
-        { label: '⚠️ Rem. Rent Debt', bg: '#fff1f2', color: '#be123c', align: 'right' },
-        { label: '⚡ Late Penalty', bg: '#fff1f2', color: '#be123c', align: 'right' },
-        { label: '🏦 Final Debt', bg: '#fef9c3', color: '#92400e', align: 'right' },
-        { label: '💳 Method', bg: '#f0fdf4', color: '#15803d', align: 'center' },
-        { label: '🧾 Receipt / Ref', bg: '#f8fafc', color: '#475569', align: 'left' },
-        { label: '👤 By', bg: '#f8fafc', color: '#64748b', align: 'left' },
-        { label: '⚙️ Actions', bg: '#f1f5f9', color: '#475569', align: 'center' },
-    ];
-
-    // ── Prepayment & Advance Rent state ──────────────────────────────────────
-    const [advanceBillsMap, setAdvanceBillsMap] = useState<Record<number, { amount_paid: number; month: string; status: string }>>({});
-
-    // ── Filter State ──────────────────────────────────────────────────────────
-    const [filterMethodTab, setFilterMethodTab] = useState<'all' | 'kcb' | 'cash' | 'mpesa' | 'bank'>('all');
+    // Filters, Sorting, Selection & Pagination (default 10 rows per page)
+    const [filterMethodTab, setFilterMethodTab] = useState<PaymentTabKey>('all');
     const [searchQuery, setSearchQuery] = useState('');
     const [filterLocation, setFilterLocation] = useState<string>('');
     const [filterDateFrom, setFilterDateFrom] = useState('');
     const [filterDateTo, setFilterDateTo] = useState('');
     const [showDatePicker, setShowDatePicker] = useState<'from' | 'to' | null>(null);
+    const [sortKey, setSortKey] = useState<PaymentSortKey>('date');
+    const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+    const [compact, setCompact] = useState(false);
+    const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
     const [page, setPage] = useState(1);
-    const [perPage, setPerPage] = useState(25);
+    const [perPage, setPerPage] = useState(10);
 
-    // ── Data Loading ──────────────────────────────────────────────────────────
     const loadData = useCallback(async (locId?: number | null) => {
         setLoading(true);
         topProgress.start();
         try {
-            const [p, t, l, m, k, penMap] = await Promise.all([
+            const [p, t, l, , k, penMap, settingsRows] = await Promise.all([
                 getPayments({ locationId: locId ?? undefined }),
                 getTenants(locId ?? undefined),
                 getLocations(),
                 getMpesaTransactions(false),
                 getKcbStkRequests(30),
                 getActivePenaltiesMap(true),
+                getSettings().catch(() => []),
             ]);
             setPayments(p || []);
             setTenants((t || []).filter((te: any) => te.status === 'Active'));
             setLocations(l || []);
-            setMpesaTxns(m || []);
             setKcbRequests(k || []);
+
+            const settingsMap: Record<string, string> = {};
+            (settingsRows || []).forEach((row: any) => {
+                if (row?.setting_key) settingsMap[row.setting_key] = row.setting_value || '';
+            });
+            setOrgProfile({
+                companyName: settingsMap.company_name || undefined,
+                phone: settingsMap.company_phone || undefined,
+                email: settingsMap.company_email || undefined,
+                address: settingsMap.company_address || undefined,
+                logoUrl: settingsMap.company_logo_url || undefined,
+            });
 
             const balMap: Record<number, { total: number; count: number; total_debt?: number }> = {};
             if (penMap) {
@@ -500,10 +477,18 @@ export default function PaymentsPage() {
         const lid = saved ? parseInt(saved) : null;
         setLocationId(lid);
         loadData(lid);
-        const handler = (e: any) => { setLocationId(e.detail); loadData(e.detail); };
+        const handler = (e: any) => {
+            setLocationId(e.detail);
+            loadData(e.detail);
+        };
         window.addEventListener('arms-location-change', handler);
         return () => window.removeEventListener('arms-location-change', handler);
     }, [loadData]);
+
+    const openPaymentModal = (method: 'Cash' | 'stk_push') => {
+        setPayModalInitialMethod(method);
+        setShowPayModal(true);
+    };
 
     const handleDeleteConfirm = async () => {
         if (!deletingPayment) return;
@@ -578,65 +563,118 @@ export default function PaymentsPage() {
             balance_after: p.arms_tenants?.balance || 0,
             recorded_by: p.recorded_by || '',
             arrears_paid: arrearsPaid,
-            current_rent_paid: currentRentPaid || p.amount - arrearsPaid
+            current_rent_paid: currentRentPaid || p.amount - arrearsPaid,
         });
     };
 
-    // ── Metrics & Calculations ────────────────────────────────────────────────
+    // ── Metrics & Channel Partitions ──────────────────────────────────────────
     const totalAll = useMemo(() => payments.reduce((s, p) => s + (p.amount || 0), 0), [payments]);
     const todayStr = new Date().toISOString().split('T')[0];
-    const todayPayments = useMemo(() => payments.filter(p => p.payment_date?.startsWith(todayStr)), [payments, todayStr]);
+    const todayPayments = useMemo(() => payments.filter((p) => p.payment_date?.startsWith(todayStr)), [payments, todayStr]);
     const todayTotal = todayPayments.reduce((s, p) => s + (p.amount || 0), 0);
     const todayCount = todayPayments.length;
 
     const totalArrearsPaid = useMemo(() => payments.reduce((s, p) => s + (p.arrears_paid || 0), 0), [payments]);
     const totalCurrentRentPaid = useMemo(() => payments.reduce((s, p) => s + (p.current_rent_paid || 0), 0), [payments]);
 
-    const isKcbPayment = (p: any) =>
-        p.payment_method === 'KCB Buni' ||
-        p.payment_method === 'KCB' ||
-        p.payment_method === 'stk_push' ||
-        p.payment_method?.startsWith('KCB') ||
-        p.recorded_by === 'KCB Buni STK Auto';
-
-    const isMpesaDirect = (p: any) =>
-        (p.payment_method === 'M-Pesa' || p.payment_method?.startsWith('Jenga')) && !isKcbPayment(p);
-
     const kcbPayments = useMemo(() => payments.filter(isKcbPayment), [payments]);
     const mpesaOnlyPayments = useMemo(() => payments.filter(isMpesaDirect), [payments]);
-    const cashPayments = useMemo(() => payments.filter(p => p.payment_method === 'Cash'), [payments]);
-    const bankPayments = useMemo(() => payments.filter(p => p.payment_method === 'Bank Transfer' || p.payment_method?.includes('Equitel') || p.payment_method === 'Cheque'), [payments]);
+    const cashPayments = useMemo(() => payments.filter((p) => p.payment_method === 'Cash'), [payments]);
+    const bankPayments = useMemo(() => payments.filter(isBankPayment), [payments]);
 
-    const kcbTotal = kcbPayments.reduce((s, p) => s + (p.amount || 0), 0);
-    const mpesaTotal = mpesaOnlyPayments.reduce((s, p) => s + (p.amount || 0), 0);
-    const cashTotal = cashPayments.reduce((s, p) => s + (p.amount || 0), 0);
-    const bankTotal = bankPayments.reduce((s, p) => s + (p.amount || 0), 0);
+    const kcbTotal = useMemo(() => kcbPayments.reduce((s, p) => s + (p.amount || 0), 0), [kcbPayments]);
+    const mpesaTotal = useMemo(() => mpesaOnlyPayments.reduce((s, p) => s + (p.amount || 0), 0), [mpesaOnlyPayments]);
+    const cashTotal = useMemo(() => cashPayments.reduce((s, p) => s + (p.amount || 0), 0), [cashPayments]);
+    const bankTotal = useMemo(() => bankPayments.reduce((s, p) => s + (p.amount || 0), 0), [bankPayments]);
     const kcbAdoptionRate = totalAll > 0 ? Math.round((kcbTotal / totalAll) * 100) : 0;
     const avgTicket = payments.length > 0 ? Math.round(totalAll / payments.length) : 0;
-    const currentDay = Math.max(1, new Date().getDate());
     const dailyPace = Math.round(todayTotal > 0 ? todayTotal : totalAll / Math.max(payments.length, 1));
 
     const kcbCompletedCount = kcbRequests.filter((r: any) => r.status === 'Completed').length;
     const kcbSuccessRate = kcbRequests.length > 0 ? Math.round((kcbCompletedCount / kcbRequests.length) * 100) : 100;
 
-    // ── Filtered Payments List ────────────────────────────────────────────────
+    // Sparkline series from recent settlements (chronological slice up to 14 pts)
+    const sparkSeries = useMemo(() => {
+        const recent = [...payments].slice(0, 14).reverse();
+        return {
+            amount: recent.map((p) => Number(p.amount) || 0),
+            arrears: recent.map((p) => Number(p.arrears_paid) || 0),
+            current: recent.map((p) => Number(p.current_rent_paid) || 0),
+            kcb: recent.map((p) => (isKcbPayment(p) ? Number(p.amount) || 0 : 0)),
+        };
+    }, [payments]);
+
+    // Location & Sort AuroraSelect options
+    const locationOptions: AuroraSelectOption[] = useMemo(
+        () => [
+            { value: '', label: `All Estates (${locations.length})`, badge: 'ALL', badgeTone: 'blue' },
+            ...locations.map((l) => ({
+                value: String(l.location_id),
+                label: l.location_name,
+                badge: l.location_code || undefined,
+                badgeTone: 'emerald' as const,
+            })),
+        ],
+        [locations]
+    );
+
+    const sortOptions: AuroraSelectOption[] = [
+        { value: 'date', label: 'Sort: Latest Date', badge: 'NEW', badgeTone: 'blue' },
+        { value: 'amount', label: 'Sort: Total Paid', badge: 'KES', badgeTone: 'emerald' },
+        { value: 'arrearsPaid', label: 'Sort: Arrears Cleared', badge: 'FIFO', badgeTone: 'amber' },
+        { value: 'currentRent', label: 'Sort: Current Rent', badge: 'RENT', badgeTone: 'purple' },
+        { value: 'finalDebt', label: 'Sort: Tenant Debt', badge: 'DUE', badgeTone: 'rose' },
+        { value: 'tenant', label: 'Sort: Tenant A–Z', badge: 'A–Z', badgeTone: 'slate' },
+    ];
+
+    const editMonthOptions: AuroraSelectOption[] = useMemo(() => {
+        const set = new Map<string, string>();
+        const now = new Date();
+        const cur = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        for (let i = -24; i <= 12; i++) {
+            const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+            const val = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+            set.set(val, d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }));
+        }
+        if (editForm.payment_month && !set.has(editForm.payment_month)) {
+            set.set(editForm.payment_month, editForm.payment_month);
+        }
+        return Array.from(set.entries())
+            .sort(([a], [b]) => b.localeCompare(a))
+            .map(([value, label]) => ({
+                value,
+                label,
+                badge: value === cur ? 'CURRENT' : value > cur ? 'ADVANCE' : 'PAST',
+                badgeTone: value === cur ? 'blue' : value > cur ? 'emerald' : 'amber',
+            }));
+    }, [editForm.payment_month]);
+
+    // ── Filtered & Sorted Payments List ───────────────────────────────────────
     const filteredPayments = useMemo(() => {
-        return payments.filter(p => {
+        const filtered = payments.filter((p) => {
             const tenantName = (p.arms_tenants?.tenant_name || '').toLowerCase();
             const phone = (p.arms_tenants?.phone || '').toLowerCase();
             const room = (p.arms_tenants?.arms_units?.unit_name || '').toLowerCase();
+            const loc = (p.arms_locations?.location_name || '').toLowerCase();
             const receipt = (p.mpesa_receipt || p.reference_no || '').toLowerCase();
+            const by = (p.recorded_by || '').toLowerCase();
             const q = searchQuery.toLowerCase().trim();
 
             if (filterMethodTab === 'kcb' && !isKcbPayment(p)) return false;
             if (filterMethodTab === 'mpesa' && !isMpesaDirect(p)) return false;
             if (filterMethodTab === 'cash' && p.payment_method !== 'Cash') return false;
-            if (filterMethodTab === 'bank' && p.payment_method !== 'Bank Transfer' && !p.payment_method?.includes('Equitel') && p.payment_method !== 'Cheque') return false;
+            if (filterMethodTab === 'bank' && !isBankPayment(p)) return false;
 
             if (filterLocation && String(p.location_id) !== filterLocation) return false;
 
             if (q) {
-                const match = tenantName.includes(q) || phone.includes(q) || room.includes(q) || receipt.includes(q);
+                const match =
+                    tenantName.includes(q) ||
+                    phone.includes(q) ||
+                    room.includes(q) ||
+                    loc.includes(q) ||
+                    receipt.includes(q) ||
+                    by.includes(q);
                 if (!match) return false;
             }
 
@@ -648,20 +686,232 @@ export default function PaymentsPage() {
 
             return true;
         });
-    }, [payments, filterMethodTab, searchQuery, filterLocation, filterDateFrom, filterDateTo]);
 
-    useEffect(() => { setPage(1); }, [searchQuery, filterLocation, filterMethodTab, filterDateFrom, filterDateTo]);
-    const paginatedPayments = filteredPayments.slice((page - 1) * perPage, page * perPage);
+        const getPeriod = (p: any) => {
+            const m = p.notes?.match(/\[Month: (\d{4}-\d{2})\]/);
+            return p.arms_billing?.billing_month || (m ? m[1] : p.payment_date?.slice(0, 7) || '');
+        };
+        const getFinalDebt = (p: any) => {
+            const tid = p.arms_tenants?.tenant_id ?? p.tenant_id;
+            const pen = tid ? penaltyBalances[tid]?.total || 0 : 0;
+            return Math.max(0, p.arms_tenants?.balance || 0) + pen;
+        };
 
-    // ── Charts Data ───────────────────────────────────────────────────────────
+        return [...filtered].sort((a, b) => {
+            let cmp = 0;
+            switch (sortKey) {
+                case 'date':
+                    cmp = new Date(a.payment_date).getTime() - new Date(b.payment_date).getTime();
+                    break;
+                case 'tenant':
+                    cmp = (a.arms_tenants?.tenant_name || '').localeCompare(b.arms_tenants?.tenant_name || '');
+                    break;
+                case 'location':
+                    cmp = (a.arms_locations?.location_name || '').localeCompare(b.arms_locations?.location_name || '');
+                    break;
+                case 'period':
+                    cmp = getPeriod(a).localeCompare(getPeriod(b));
+                    break;
+                case 'amount':
+                    cmp = (Number(a.amount) || 0) - (Number(b.amount) || 0);
+                    break;
+                case 'arrearsPaid':
+                    cmp = (Number(a.arrears_paid) || 0) - (Number(b.arrears_paid) || 0);
+                    break;
+                case 'currentRent':
+                    cmp = (Number(a.current_rent_paid) || 0) - (Number(b.current_rent_paid) || 0);
+                    break;
+                case 'finalDebt':
+                    cmp = getFinalDebt(a) - getFinalDebt(b);
+                    break;
+                case 'method':
+                    cmp = (a.payment_method || '').localeCompare(b.payment_method || '');
+                    break;
+            }
+            return sortDir === 'asc' ? cmp : -cmp;
+        });
+    }, [
+        payments,
+        filterMethodTab,
+        searchQuery,
+        filterLocation,
+        filterDateFrom,
+        filterDateTo,
+        sortKey,
+        sortDir,
+        penaltyBalances,
+    ]);
+
+    useEffect(() => {
+        setPage(1);
+    }, [searchQuery, filterLocation, filterMethodTab, filterDateFrom, filterDateTo, sortKey, sortDir]);
+
+    const paginatedPayments = useMemo(
+        () => filteredPayments.slice((page - 1) * perPage, page * perPage),
+        [filteredPayments, page, perPage]
+    );
+
+    // Scope Totals across filtered records
+    const scopeTotals = useMemo(() => {
+        const seenTenants = new Set<number>();
+        let debt = 0;
+        let amount = 0;
+        let arrearsPaid = 0;
+        let currentRent = 0;
+        for (const p of filteredPayments) {
+            amount += Number(p.amount) || 0;
+            arrearsPaid += Number(p.arrears_paid) || 0;
+            currentRent += Number(p.current_rent_paid) || 0;
+            const tid = p.arms_tenants?.tenant_id ?? p.tenant_id;
+            if (tid && !seenTenants.has(tid)) {
+                seenTenants.add(tid);
+                const pen = penaltyBalances[tid]?.total || 0;
+                debt += Math.max(0, p.arms_tenants?.balance || 0) + pen;
+            }
+        }
+        return { amount, arrearsPaid, currentRent, debt };
+    }, [filteredPayments, penaltyBalances]);
+
+    // Convert arbitrary payments array to exportable rows
+    const mapToExportRows = useCallback(
+        (list: any[]): PaymentExportRow[] =>
+            list.map((p, idx) => {
+                const monthMatch = p.notes?.match(/\[Month: (\d{4}-\d{2})\]/);
+                const timeMatch = p.notes?.match(/\[Time: (.+?)\]/);
+                const payTime = timeMatch
+                    ? timeMatch[1]
+                    : new Date(p.payment_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                const billingMonth = p.arms_billing?.billing_month;
+                const payMonth = billingMonth || (monthMatch ? monthMatch[1] : null) || p.payment_date?.slice(0, 7);
+                const periodLabel = payMonth
+                    ? new Date(payMonth + '-02').toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+                    : '—';
+                const tid = p.arms_tenants?.tenant_id ?? p.tenant_id;
+                const pen = tid ? penaltyBalances[tid]?.total || 0 : 0;
+                const remDebt = Math.max(0, p.arms_tenants?.balance || 0);
+                const creditAmt = parseNoteTag(p.notes, 'Credit');
+                const advInfo = tid ? advanceBillsMap[tid] : null;
+                const prepaymentLabel =
+                    creditAmt > 0
+                        ? `+KES ${creditAmt.toLocaleString()} Credit`
+                        : payMonth && payMonth >= '2026-12'
+                        ? 'Advance Period'
+                        : advInfo && advInfo.amount_paid > 0
+                        ? `Adv KES ${advInfo.amount_paid.toLocaleString()}`
+                        : '—';
+
+                return {
+                    no: idx + 1,
+                    dateLabel: new Date(p.payment_date).toLocaleDateString('en-KE'),
+                    timeLabel: payTime,
+                    tenantName: p.arms_tenants?.tenant_name || '—',
+                    phone: p.arms_tenants?.phone || '—',
+                    locationName: p.arms_locations?.location_name || '—',
+                    unitName: p.arms_tenants?.arms_units?.unit_name || '—',
+                    periodLabel,
+                    amount: Number(p.amount) || 0,
+                    arrearsPaid: Number(p.arrears_paid) || 0,
+                    currentRentPaid: Number(p.current_rent_paid) || 0,
+                    prepaymentLabel,
+                    remainingDebt: remDebt,
+                    penaltyAmount: pen,
+                    finalDebt: remDebt + pen,
+                    methodLabel: isKcbPayment(p) ? 'KCB Buni STK' : p.payment_method || 'Cash',
+                    receiptCode: p.mpesa_receipt || p.reference_no || '—',
+                    recordedBy: p.recorded_by === 'KCB Buni STK Auto' ? 'ARMS APK Auto' : p.recorded_by || '—',
+                };
+            }),
+        [penaltyBalances, advanceBillsMap]
+    );
+
+    const handleExportExcel = async (subset?: any[]) => {
+        const list = subset || filteredPayments;
+        if (list.length === 0) {
+            toast.error('No payment records in current view to export');
+            return;
+        }
+        setExporting(true);
+        try {
+            const user = JSON.parse(localStorage.getItem('arms_user') || '{}');
+            const rows = mapToExportRows(list);
+            await exportPaymentsToExcel(
+                rows,
+                subset
+                    ? `Selected Payments Audit Schedule (${rows.length})`
+                    : 'Rent Collections & FIFO Reconciliation Ledger',
+                user.name || 'ARMS Admin',
+                orgProfile
+            );
+            toast.success(`Exported ${rows.length} payment rows to Executive Excel!`);
+        } catch (err: any) {
+            toast.error(err?.message || 'Excel export failed');
+        } finally {
+            setExporting(false);
+        }
+    };
+
+    const handleExportPDF = (subset?: any[]) => {
+        const list = subset || filteredPayments;
+        if (list.length === 0) {
+            toast.error('No payment records in current view to export');
+            return;
+        }
+        const user = JSON.parse(localStorage.getItem('arms_user') || '{}');
+        const rows = mapToExportRows(list);
+        exportPaymentsToPDF(
+            rows,
+            subset
+                ? `Selected Payments Audit Schedule (${rows.length})`
+                : 'Rent Collections & FIFO Reconciliation Ledger',
+            user.name || 'ARMS Admin',
+            orgProfile
+        );
+    };
+
+    const handleSortChange = (nextKey: PaymentSortKey) => {
+        if (sortKey === nextKey) {
+            setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+        } else {
+            setSortKey(nextKey);
+            setSortDir(nextKey === 'tenant' || nextKey === 'location' ? 'asc' : 'desc');
+        }
+    };
+
+    const toggleSelectRow = (paymentId: number) => {
+        setSelectedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(paymentId)) next.delete(paymentId);
+            else next.add(paymentId);
+            return next;
+        });
+    };
+
+    const toggleSelectAllVisible = () => {
+        setSelectedIds((prev) => {
+            const allSelected =
+                paginatedPayments.length > 0 && paginatedPayments.every((p) => prev.has(p.payment_id));
+            const next = new Set(prev);
+            if (allSelected) {
+                paginatedPayments.forEach((p) => next.delete(p.payment_id));
+            } else {
+                paginatedPayments.forEach((p) => next.add(p.payment_id));
+            }
+            return next;
+        });
+    };
+
+    // ── Charts Data (Gradient Jewel Tone Config) ──────────────────────────────
     const channelDonutData = {
         labels: ['KCB Buni STK', 'Cash Settlement', 'Bank Transfer', 'Direct M-Pesa'],
-        datasets: [{
-            data: [kcbTotal, cashTotal, bankTotal, mpesaTotal],
-            backgroundColor: ['#10b981', '#f59e0b', '#6366f1', '#06b6d4'],
-            borderWidth: 0,
-            hoverOffset: 6
-        }]
+        datasets: [
+            {
+                data: [kcbTotal, cashTotal, bankTotal, mpesaTotal],
+                backgroundColor: ['#059669', '#f59e0b', '#4f46e5', '#06b6d4'],
+                borderColor: '#ffffff',
+                borderWidth: 2,
+                hoverOffset: 8,
+            },
+        ],
     };
 
     const channelDonutOpts: any = {
@@ -674,29 +924,42 @@ export default function PaymentsPage() {
                 labels: {
                     usePointStyle: true,
                     padding: 12,
-                    font: { size: 11, family: 'Inter, sans-serif', weight: '600' },
-                    color: '#64748b'
-                }
+                    font: { size: 11, family: 'Inter, sans-serif', weight: '700' },
+                    color: '#334155',
+                },
             },
             tooltip: {
-                backgroundColor: '#0f172a',
+                backgroundColor: '#071b45',
                 padding: 10,
-                cornerRadius: 10,
-                callbacks: { label: (c: any) => ` ${c.label}: Ksh ${c.parsed.toLocaleString()}` }
-            }
-        }
+                cornerRadius: 12,
+                callbacks: { label: (c: any) => ` ${c.label}: KES ${c.parsed.toLocaleString()}` },
+            },
+        },
     };
 
     const allocationBarData = {
-        labels: ['Current Rent', 'Arrears Cleared'],
-        datasets: [{
-            data: [totalCurrentRentPaid, totalArrearsPaid],
-            backgroundColor: ['rgba(59, 130, 246, 0.85)', 'rgba(234, 88, 12, 0.85)'],
-            borderColor: ['#2563eb', '#c2410c'],
-            borderWidth: 1.5,
-            borderRadius: 8,
-            barPercentage: 0.55
-        }]
+        labels: ['Current Rent Paid', 'Arrears Recovered'],
+        datasets: [
+            {
+                data: [totalCurrentRentPaid, totalArrearsPaid],
+                backgroundColor: (ctx: any) => {
+                    const chart = ctx.chart;
+                    const { ctx: c, chartArea } = chart;
+                    if (!chartArea) return ctx.dataIndex === 0 ? '#2563eb' : '#ea580c';
+                    const g = c.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+                    if (ctx.dataIndex === 0) {
+                        g.addColorStop(0, '#059669');
+                        g.addColorStop(1, '#2563eb');
+                    } else {
+                        g.addColorStop(0, '#f59e0b');
+                        g.addColorStop(1, '#e11d48');
+                    }
+                    return g;
+                },
+                borderRadius: 12,
+                barPercentage: 0.52,
+            },
+        ],
     };
 
     const allocationBarOpts: any = {
@@ -705,281 +968,372 @@ export default function PaymentsPage() {
         plugins: {
             legend: { display: false },
             tooltip: {
-                backgroundColor: '#0f172a',
+                backgroundColor: '#071b45',
                 padding: 10,
-                cornerRadius: 10,
-                callbacks: { label: (c: any) => ` ${c.parsed.y ? fmt(c.parsed.y) : fmt(c.parsed)}` }
-            }
+                cornerRadius: 12,
+                callbacks: { label: (c: any) => ` ${c.parsed.y ? fmt(c.parsed.y) : fmt(c.parsed)}` },
+            },
         },
         scales: {
             y: {
                 beginAtZero: true,
-                grid: { color: 'rgba(226, 232, 240, 0.6)' },
+                grid: { color: 'rgba(226, 232, 240, 0.7)' },
                 ticks: {
                     callback: (v: any) => `${(v / 1000).toFixed(0)}K`,
-                    font: { size: 10, family: 'Inter, sans-serif' },
-                    color: '#64748b'
+                    font: { size: 10, family: 'Inter, sans-serif', weight: '600' },
+                    color: '#64748b',
                 },
-                border: { display: false }
+                border: { display: false },
             },
             x: {
                 grid: { display: false },
-                ticks: { font: { size: 11, family: 'Inter, sans-serif', weight: '600' }, color: '#475569' },
-                border: { display: false }
-            }
-        }
+                ticks: { font: { size: 11, family: 'Inter, sans-serif', weight: '700' }, color: '#334155' },
+                border: { display: false },
+            },
+        },
     };
 
-    const nowLocal = new Date();
-    const currentMonth = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}`;
-    const isCurrentVacationMonth = isVacationMonth(currentMonth);
+    const hasActiveFilters = Boolean(
+        searchQuery || filterLocation || filterDateFrom || filterDateTo || filterMethodTab !== 'all'
+    );
+
+    const arrearsRatio =
+        totalAll > 0 ? Math.round((totalArrearsPaid / Math.max(totalArrearsPaid + totalCurrentRentPaid, 1)) * 100) : 0;
 
     if (loading) {
         return (
-            <div className="min-h-[500px] flex flex-col items-center justify-center gap-4">
+            <div className="min-h-[480px] flex flex-col items-center justify-center gap-4">
                 <div className="relative">
                     <div
-                        className="w-16 h-16 rounded-3xl flex items-center justify-center text-3xl shadow-xl animate-pulse"
-                        style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)' }}
+                        className="w-16 h-16 rounded-2xl flex items-center justify-center text-white shadow-xl animate-pulse"
+                        style={{ background: 'linear-gradient(135deg, #071b45, #1d4ed8, #059669)' }}
                     >
-                        💳
+                        <LuWallet size={28} />
                     </div>
                     <div className="absolute -inset-2.5 rounded-full border-2 border-emerald-300 animate-ping opacity-35" />
                 </div>
                 <div className="text-center">
-                    <p className="text-base font-extrabold text-slate-800">Synchronizing Kenya Payment Ledger</p>
-                    <p className="text-xs text-slate-400 mt-1">Aggregating M-Pesa callbacks, cash receipts, and FIFO allocations...</p>
+                    <p className="text-base font-black text-slate-800 tracking-tight">
+                        Synchronizing Executive Payment Ledger
+                    </p>
+                    <p className="text-xs text-slate-400 mt-1 font-medium">
+                        Aggregating KCB Buni STK callbacks, receipts, and FIFO allocations…
+                    </p>
                 </div>
             </div>
         );
     }
 
     return (
-        <div className="animate-fadeIn space-y-5 pb-16 font-sans text-slate-800">
-
+        <div className="w-full max-w-full min-w-0 overflow-x-clip space-y-5 pb-16 font-sans text-slate-800">
             {/* ══════════════════════════════════════════════════════════════════════
-                1. EXECUTIVE HEADER (EXACT REFERENCE DESIGN)
+                1. EXECUTIVE PEARL-AURORA COMMAND HEADER
             ══════════════════════════════════════════════════════════════════════ */}
-            <div className="flex items-center justify-between flex-wrap gap-4 py-1">
-                <div className="flex items-center gap-3.5">
+            <div className="bg-white/95 backdrop-blur-xl border border-white rounded-[24px] p-4 sm:p-5 shadow-[0_6px_28px_rgba(15,40,90,0.08)] flex items-center justify-between flex-wrap gap-4">
+                <div className="flex items-center gap-3.5 min-w-0">
                     <div
-                        className="w-12 h-12 rounded-2xl flex items-center justify-center text-2xl text-white shadow-md shadow-emerald-600/20 flex-shrink-0"
-                        style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)' }}
+                        className="w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-md shrink-0"
+                        style={{ background: 'linear-gradient(135deg, #071b45 0%, #1d4ed8 55%, #059669 100%)' }}
                     >
-                        💳
+                        <LuWallet size={22} className="text-emerald-300" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                         <div className="flex items-center gap-2.5 flex-wrap">
-                            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight font-sans">
-                                Rent Collections & KCB Buni STK Payment Ledger
+                            <h1 className="text-base sm:text-xl font-black text-slate-900 tracking-tight">
+                                Rent Collections &amp; KCB Buni STK Ledger
                             </h1>
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-300">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                                 KCB BUNI LIVE GATEWAY
                             </span>
                         </div>
-                        <p className="text-xs text-slate-500 font-medium mt-0.5">
-                            Real-time Kenya payment settlements, KCB Buni STK Push reconciliation & FIFO rent allocation
+                        <p className="text-xs text-slate-500 font-medium mt-1">
+                            <b className="text-slate-800">{payments.length}</b> settlements · Collected{' '}
+                            <b className="text-emerald-700">{fmt(totalAll)}</b> · Today{' '}
+                            <b className="text-blue-700">{fmt(todayTotal)}</b> ({todayCount})
                         </p>
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2.5 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
                     <button
-                        onClick={() => setShowPayModal(true)}
-                        className="flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold text-white shadow-md shadow-emerald-600/20 hover:scale-[1.02] active:scale-[0.98] transition-all"
-                        style={{ background: '#059669' }}
-                    >
-                        <FiPlus size={14} /> Record Payment
-                    </button>
-                    <button
-                        onClick={() => { setAddChargeTenantId(null); setShowAddChargeModal(true); }}
-                        className="flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold text-white shadow-md shadow-amber-600/20 hover:scale-[1.02] active:scale-[0.98] transition-all"
-                        style={{ background: '#d97706' }}
-                    >
-                        <FiPlus size={14} /> + Add Charge / Adjust Balance
-                    </button>
-                    <button
-                        onClick={() => setShowPayModal(true)}
-                        className="flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold text-white shadow-md shadow-indigo-600/20 hover:scale-[1.02] active:scale-[0.98] transition-all"
-                        style={{ background: '#4f46e5' }}
-                    >
-                        <FiSmartphone size={13} /> KCB STK Push
-                    </button>
-                    <button
+                        type="button"
                         onClick={() => loadData(locationId)}
-                        className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white border border-slate-200 rounded-2xl text-slate-700 hover:text-indigo-600 hover:border-indigo-300 hover:bg-indigo-50/40 transition text-xs font-bold shadow-sm"
                         title="Synchronize payments ledger"
+                        className="w-10 h-10 rounded-full bg-[#f1f6fd] border border-blue-200/80 text-blue-700 hover:bg-blue-600 hover:text-white flex items-center justify-center transition shadow-xs"
                     >
-                        <FiRefreshCw size={13} /> Sync Ledger
+                        <LuRefreshCw size={15} />
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => handleExportExcel()}
+                        disabled={exporting}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-black text-white shadow-[0_6px_16px_rgba(5,150,105,0.28)] hover:scale-[1.02] transition disabled:opacity-60"
+                        style={{ background: 'linear-gradient(95deg, #059669 0%, #10b981 100%)' }}
+                    >
+                        <LuFileSpreadsheet size={14} />
+                        <span>{exporting ? 'Exporting…' : `Excel (${filteredPayments.length})`}</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => handleExportPDF()}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-black text-white shadow-[0_6px_16px_rgba(190,18,60,0.28)] hover:scale-[1.02] transition"
+                        style={{ background: 'linear-gradient(95deg, #be123c 0%, #e11d48 55%, #7c3aed 100%)' }}
+                    >
+                        <LuFileText size={14} />
+                        <span>Export PDF</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setAddChargeTenantId(null);
+                            setShowAddChargeModal(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-black text-white shadow-[0_6px_16px_rgba(217,119,6,0.28)] hover:scale-[1.02] transition"
+                        style={{ background: 'linear-gradient(95deg, #d97706 0%, #f59e0b 100%)' }}
+                    >
+                        <FiPlus size={14} />
+                        <span>Add Charge / Adjust</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => openPaymentModal('stk_push')}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-black text-white shadow-[0_6px_16px_rgba(13,148,136,0.28)] hover:scale-[1.02] transition"
+                        style={{ background: 'linear-gradient(95deg, #0f766e 0%, #0284c7 100%)' }}
+                    >
+                        <FiSmartphone size={13} />
+                        <span>KCB STK Push</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => openPaymentModal('Cash')}
+                        className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-black text-white shadow-[0_8px_20px_rgba(79,70,229,0.38)] hover:scale-[1.02] active:scale-95 transition"
+                        style={{ background: 'linear-gradient(95deg, #071b45 0%, #4f46e5 55%, #059669 100%)' }}
+                    >
+                        <FiPlus size={15} />
+                        <span>Record Rent Payment</span>
                     </button>
                 </div>
             </div>
 
             {/* ══════════════════════════════════════════════════════════════════════
-                2. THE 7 SLEEK COMPACT KPI CARDS IN 1 ROW (EXACT REFERENCE PROPORTIONS)
+                2. 8 SYMMETRICAL ULTRA 3D-ORB PEARL HERO CARDS
             ══════════════════════════════════════════════════════════════════════ */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
-                {/* 1. Purple Card: TOTAL COLLECTIONS */}
-                <CompactKpiCard
-                    icon="💰"
-                    label="TOTAL COLLECTED"
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <UltraHeroCard
+                    variant="blue"
+                    icon={<LuWallet size={20} />}
                     value={fmt(totalAll)}
-                    sub={`${payments.length} transactions total`}
-                    gradient="linear-gradient(135deg, #4f46e5 0%, #6366f1 50%, #7c3aed 100%)"
-                    shadowColor="rgba(79, 70, 229, 0.4)"
+                    label="Total Collected"
+                    sublabel={`${payments.length} ledger settlements recorded`}
+                    badge="Gross Ledger"
+                    trendSeries={sparkSeries.amount}
+                    onClick={() => setFilterMethodTab('all')}
                 />
-
-                {/* 2. Emerald Card: TODAY'S INFLOW */}
-                <CompactKpiCard
-                    icon="⚡"
-                    label="TODAY'S INFLOW"
+                <UltraHeroCard
+                    variant="emerald"
+                    icon={<LuZap size={20} />}
                     value={fmt(todayTotal)}
-                    sub={`${todayCount} payments today`}
-                    gradient="linear-gradient(135deg, #059669 0%, #10b981 50%, #34d399 100%)"
-                    shadowColor="rgba(5, 150, 105, 0.4)"
+                    label="Today's Inflow"
+                    sublabel={`${todayCount} transaction${todayCount !== 1 ? 's' : ''} cleared today`}
+                    badge={todayCount > 0 ? 'Live Today' : 'Quiet'}
                     pulse={todayCount > 0}
+                    trendSeries={sparkSeries.amount}
                 />
-
-                {/* 3. Ocean Blue Card: CURRENT RENT PAID */}
-                <CompactKpiCard
-                    icon="🏠"
-                    label="CURRENT RENT"
+                <UltraHeroCard
+                    variant="cyan"
+                    icon={<LuLayers size={20} />}
                     value={fmt(totalCurrentRentPaid)}
-                    sub="Allocated to active bills"
-                    gradient="linear-gradient(135deg, #0284c7 0%, #0ea5e9 50%, #38bdf8 100%)"
-                    shadowColor="rgba(2, 132, 199, 0.4)"
+                    label="Current Rent Allocated"
+                    sublabel="FIFO matched to active monthly bills"
+                    badge="Active Bills"
+                    trendSeries={sparkSeries.current}
                 />
-
-                {/* 4. Orange Card: ARREARS RECOVERED */}
-                <CompactKpiCard
-                    icon="⬇️"
-                    label="ARREARS CLEARED"
+                <UltraHeroCard
+                    variant="amber"
+                    icon={<LuDollarSign size={20} />}
                     value={fmt(totalArrearsPaid)}
-                    sub="Past debts recovered"
-                    gradient="linear-gradient(135deg, #ea580c 0%, #f59e0b 50%, #fbbf24 100%)"
-                    shadowColor="rgba(234, 88, 12, 0.4)"
+                    label="Arrears Recovered"
+                    sublabel={`${arrearsRatio}% of allocated settlements cleared debt`}
+                    badge="FIFO Recovery"
+                    trendSeries={sparkSeries.arrears}
                 />
-
-                {/* 5. Teal/Green Card: KCB BUNI STK INFLOW */}
-                <CompactKpiCard
-                    icon="💳"
-                    label="KCB BUNI STK INFLOW"
+                <UltraHeroCard
+                    variant="emerald"
+                    icon={<LuCreditCard size={20} />}
                     value={fmt(kcbTotal)}
-                    sub={`${kcbPayments.length} KCB settlements`}
-                    gradient="linear-gradient(135deg, #0d9488 0%, #14b8a6 50%, #10b981 100%)"
-                    shadowColor="rgba(13, 148, 136, 0.4)"
+                    label="KCB Buni STK Inflow"
+                    sublabel={`${kcbPayments.length} verified STK push settlements`}
+                    badge="Instant API"
                     pulse={kcbPayments.length > 0}
+                    trendSeries={sparkSeries.kcb}
+                    onClick={() => setFilterMethodTab('kcb')}
                 />
-
-                {/* 6. Ocean Blue Card: KCB STK ADOPTION */}
-                <CompactKpiCard
-                    icon="📈"
-                    label="KCB STK ADOPTION"
+                <UltraHeroCard
+                    variant="purple"
+                    icon={<LuTrendingUp size={20} />}
                     value={`${kcbAdoptionRate}%`}
-                    sub={`${fmt(kcbTotal)} digital collection`}
-                    gradient="linear-gradient(135deg, #0284c7 0%, #0ea5e9 50%, #38bdf8 100%)"
-                    shadowColor="rgba(2, 132, 199, 0.4)"
+                    label="KCB STK Adoption"
+                    sublabel={`${fmt(cashTotal)} cash · ${fmt(bankTotal + mpesaTotal)} other`}
+                    badge="Digital Mix"
+                    trendSeries={sparkSeries.kcb}
                 />
-
-                {/* 7. Crimson/Red Card: STK PROMPT SUCCESS */}
-                <CompactKpiCard
-                    icon="📲"
-                    label="STK PROMPT SUCCESS"
+                <UltraHeroCard
+                    variant="rose"
+                    icon={<LuSmartphone size={20} />}
                     value={`${kcbSuccessRate}%`}
-                    sub={`${kcbRequests.length} mobile APK prompts`}
-                    gradient="linear-gradient(135deg, #e11d48 0%, #f43f5e 50%, #fb7185 100%)"
-                    shadowColor="rgba(225, 29, 72, 0.4)"
+                    label="STK Prompt Success"
+                    sublabel={`${kcbCompletedCount} / ${kcbRequests.length} mobile prompts completed`}
+                    badge="APK Telemetry"
+                    trendSeries={sparkSeries.amount}
+                />
+                <UltraHeroCard
+                    variant="blue"
+                    icon={<LuShield size={20} />}
+                    value={fmt(avgTicket)}
+                    label="Avg Settlement Ticket"
+                    sublabel={`Run-rate pace ${fmt(dailyPace)}/day`}
+                    badge="Ticket Index"
+                    trendSeries={sparkSeries.amount}
                 />
             </div>
 
             {/* ══════════════════════════════════════════════════════════════════════
-                3. RICH FILTER BAR (DIRECTLY BENEATH THE CARDS)
+                3. SEARCH, LOCATION AURORA-SELECT & DATE RANGE DECK
             ══════════════════════════════════════════════════════════════════════ */}
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-3">
-                <div className="flex items-center gap-3 flex-wrap sm:flex-nowrap">
+            <div className="bg-white/95 backdrop-blur-xl rounded-[22px] border border-white shadow-[0_6px_24px_rgba(15,40,90,0.06)] p-3.5 sm:p-4">
+                <div className="flex items-center gap-3 flex-wrap lg:flex-nowrap">
                     {/* Live Omni-Search */}
-                    <div className="relative flex-1 min-w-[240px]">
-                        <FiSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
+                    <div className="relative flex-1 min-w-[230px]">
+                        <LuSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-indigo-500" size={16} />
                         <input
                             type="text"
                             value={searchQuery}
-                            onChange={e => setSearchQuery(e.target.value)}
-                            placeholder="Search tenant name, phone, M-Pesa receipt code, unit, location..."
-                            className="w-full pl-10 pr-9 py-2 bg-slate-50 border border-slate-200/90 rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100/60 transition font-medium"
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="Search tenant name, phone, M-Pesa receipt, unit, estate, staff…"
+                            className="w-full pl-10 pr-9 py-2.5 bg-[#f4f7ff] border border-slate-200 rounded-2xl text-xs sm:text-sm font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100/70 transition"
                         />
                         {searchQuery && (
                             <button
+                                type="button"
                                 onClick={() => setSearchQuery('')}
-                                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300 hover:text-slate-600 p-0.5"
+                                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-600 p-0.5"
                             >
-                                <FiX size={14} />
+                                <LuX size={14} />
                             </button>
                         )}
                     </div>
 
-                    {/* Property / Location Dropdown */}
-                    <div className="w-full sm:w-auto min-w-[170px]">
-                        <select
+                    {/* Searchable Estate AuroraSelect */}
+                    <div className="w-full sm:w-[225px] shrink-0">
+                        <AuroraSelect
                             value={filterLocation}
-                            onChange={e => { setFilterLocation(e.target.value); setPage(1); }}
-                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200/90 rounded-xl text-xs text-slate-700 font-semibold focus:outline-none focus:border-indigo-400 cursor-pointer"
-                        >
-                            <option value="">All Locations ({locations.length})</option>
-                            {locations.map(l => (
-                                <option key={l.location_id} value={String(l.location_id)}>
-                                    {l.location_name}
-                                </option>
-                            ))}
-                        </select>
+                            onChange={(val) => {
+                                setFilterLocation(val);
+                                setPage(1);
+                            }}
+                            options={locationOptions}
+                            placeholder={`All Estates (${locations.length})`}
+                            searchPlaceholder="Search property estate…"
+                            accentColor="emerald"
+                            icon={<LuBuilding2 size={13} />}
+                            iconBgClass="bg-emerald-100 text-emerald-700"
+                        />
                     </div>
 
-                    {/* Date Range Picker Buttons */}
-                    <div className="flex items-center gap-2 flex-wrap">
+                    {/* Quick Sort AuroraSelect */}
+                    <div className="w-full sm:w-[205px] shrink-0">
+                        <AuroraSelect
+                            value={sortKey}
+                            onChange={(val) => {
+                                setSortKey(val as PaymentSortKey);
+                                setSortDir(val === 'tenant' || val === 'location' ? 'asc' : 'desc');
+                            }}
+                            options={sortOptions}
+                            searchable={false}
+                            accentColor="indigo"
+                            icon={<LuArrowUpDown size={13} />}
+                            iconBgClass="bg-indigo-100 text-indigo-700"
+                        />
+                    </div>
+
+                    {/* Date Range Trigger Pills */}
+                    <div className="flex items-center gap-1.5 flex-wrap">
                         <button
+                            type="button"
                             onClick={() => setShowDatePicker('from')}
-                            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition ${
+                            className={`inline-flex items-center gap-1.5 px-3 py-2.5 rounded-2xl text-xs font-black border transition shadow-2xs ${
                                 filterDateFrom
-                                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-indigo-300 hover:text-indigo-600'
+                                    ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white border-transparent shadow-sm'
+                                    : 'bg-[#f4f7ff] text-slate-700 border-slate-200 hover:border-indigo-300 hover:text-indigo-700'
                             }`}
                         >
                             <FiCalendar size={12} />
-                            {filterDateFrom
-                                ? new Date(filterDateFrom + 'T12:00:00').toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' })
-                                : 'From Date'}
+                            <span>
+                                {filterDateFrom
+                                    ? new Date(filterDateFrom + 'T12:00:00').toLocaleDateString('en-KE', {
+                                          day: 'numeric',
+                                          month: 'short',
+                                          year: 'numeric',
+                                      })
+                                    : 'From Date'}
+                            </span>
                             {filterDateFrom && (
-                                <span onClick={e => { e.stopPropagation(); setFilterDateFrom(''); }} className="ml-1 text-indigo-200 font-black">×</span>
+                                <span
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        setFilterDateFrom('');
+                                    }}
+                                    className="ml-1 text-indigo-100 hover:text-white font-black"
+                                >
+                                    ×
+                                </span>
                             )}
                         </button>
 
-                        <span className="text-slate-300 text-xs">→</span>
+                        <span className="text-slate-300 font-black text-xs">→</span>
 
                         <button
+                            type="button"
                             onClick={() => setShowDatePicker('to')}
-                            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition ${
+                            className={`inline-flex items-center gap-1.5 px-3 py-2.5 rounded-2xl text-xs font-black border transition shadow-2xs ${
                                 filterDateTo
-                                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-indigo-300 hover:text-indigo-600'
+                                    ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white border-transparent shadow-sm'
+                                    : 'bg-[#f4f7ff] text-slate-700 border-slate-200 hover:border-emerald-300 hover:text-emerald-700'
                             }`}
                         >
                             <FiCalendar size={12} />
-                            {filterDateTo
-                                ? new Date(filterDateTo + 'T12:00:00').toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' })
-                                : 'To Date'}
+                            <span>
+                                {filterDateTo
+                                    ? new Date(filterDateTo + 'T12:00:00').toLocaleDateString('en-KE', {
+                                          day: 'numeric',
+                                          month: 'short',
+                                          year: 'numeric',
+                                      })
+                                    : 'To Date'}
+                            </span>
                             {filterDateTo && (
-                                <span onClick={e => { e.stopPropagation(); setFilterDateTo(''); }} className="ml-1 text-indigo-200 font-black">×</span>
+                                <span
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        setFilterDateTo('');
+                                    }}
+                                    className="ml-1 text-emerald-100 hover:text-white font-black"
+                                >
+                                    ×
+                                </span>
                             )}
                         </button>
                     </div>
 
-                    {/* Showing Records Indicator */}
-                    <div className="text-xs font-medium text-slate-500 whitespace-nowrap ml-auto">
-                        Showing <b className="text-indigo-600 font-bold">{filteredPayments.length}</b> of {payments.length} payments
-                    </div>
-
-                    {(searchQuery || filterLocation || filterDateFrom || filterDateTo || filterMethodTab !== 'all') && (
+                    {hasActiveFilters && (
                         <button
+                            type="button"
                             onClick={() => {
                                 setSearchQuery('');
                                 setFilterLocation('');
@@ -987,9 +1341,10 @@ export default function PaymentsPage() {
                                 setFilterDateTo('');
                                 setFilterMethodTab('all');
                             }}
-                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 hover:bg-rose-100 transition"
+                            className="inline-flex items-center gap-1 px-3 py-2 rounded-2xl text-xs font-black text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 transition shrink-0"
                         >
-                            <FiX size={12} /> Clear
+                            <LuX size={13} />
+                            <span>Reset</span>
                         </button>
                     )}
                 </div>
@@ -998,438 +1353,248 @@ export default function PaymentsPage() {
             {/* Date Pickers Modals */}
             {showDatePicker === 'from' && (
                 <MaterialDatePicker
-                    label="From Date"
+                    label="Filter From Date"
                     value={filterDateFrom}
-                    onConfirm={d => { setFilterDateFrom(d); setShowDatePicker(null); }}
+                    onConfirm={(d) => {
+                        setFilterDateFrom(d);
+                        setShowDatePicker(null);
+                    }}
                     onCancel={() => setShowDatePicker(null)}
                 />
             )}
             {showDatePicker === 'to' && (
                 <MaterialDatePicker
-                    label="To Date"
+                    label="Filter To Date"
                     value={filterDateTo}
-                    onConfirm={d => { setFilterDateTo(d); setShowDatePicker(null); }}
+                    onConfirm={(d) => {
+                        setFilterDateTo(d);
+                        setShowDatePicker(null);
+                    }}
                     onCancel={() => setShowDatePicker(null)}
                 />
             )}
 
             {/* ══════════════════════════════════════════════════════════════════════
-                4. KENYA SETTLEMENT INTELLIGENCE STRIP (3 VISUAL ANALYTICS CARDS)
+                4. EXECUTIVE SETTLEMENT ANALYTICS & LIVE GATEWAY STRIP
             ══════════════════════════════════════════════════════════════════════ */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 {/* 1. Payment Channel Distribution Donut */}
-                <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-4">
-                    <div className="flex items-center justify-between mb-3">
-                        <span className="text-xs font-black uppercase tracking-wider text-slate-400">
+                <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_28px_rgba(15,40,90,0.07)] overflow-hidden flex flex-col">
+                    <div
+                        className="px-4 py-3 text-white flex items-center justify-between"
+                        style={{ background: 'linear-gradient(95deg, #071b45 0%, #1d4ed8 60%, #059669 100%)' }}
+                    >
+                        <span className="text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5">
+                            <LuSparkles size={12} className="text-emerald-300" />
                             Channel Distribution
                         </span>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                        <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-white/20 text-white border border-white/25">
                             {kcbAdoptionRate}% KCB STK
                         </span>
                     </div>
-                    <div style={{ height: 160 }}>
-                        <Doughnut data={channelDonutData} options={channelDonutOpts} />
+                    <div className="p-4 flex-1 flex flex-col justify-between">
+                        <div style={{ height: 175 }}>
+                            <Doughnut data={channelDonutData} options={channelDonutOpts} />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 mt-3 pt-2.5 border-t border-slate-100 text-[10.5px]">
+                            <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 font-bold">
+                                <span>KCB STK</span>
+                                <span className="font-mono font-black">{fmt(kcbTotal)}</span>
+                            </div>
+                            <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-amber-50 text-amber-800 font-bold">
+                                <span>Cash</span>
+                                <span className="font-mono font-black">{fmt(cashTotal)}</span>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
-                {/* 2. FIFO Rent Allocation Waterfall */}
-                <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-4">
-                    <div className="flex items-center justify-between mb-3">
-                        <span className="text-xs font-black uppercase tracking-wider text-slate-400">
+                {/* 2. FIFO Rent Allocation Gradient Bar */}
+                <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_28px_rgba(15,40,90,0.07)] overflow-hidden flex flex-col">
+                    <div
+                        className="px-4 py-3 text-white flex items-center justify-between"
+                        style={{ background: 'linear-gradient(95deg, #5b21b6 0%, #4f46e5 55%, #0284c7 100%)' }}
+                    >
+                        <span className="text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5">
+                            <LuTrendingUp size={12} className="text-cyan-300" />
                             FIFO Allocation Breakdown
                         </span>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">
+                        <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-white/20 text-white border border-white/25">
                             Rent vs Debt
                         </span>
                     </div>
-                    <div style={{ height: 160 }}>
-                        <Bar data={allocationBarData} options={allocationBarOpts} />
+                    <div className="p-4 flex-1 flex flex-col justify-between">
+                        <div style={{ height: 175 }}>
+                            <Bar data={allocationBarData} options={allocationBarOpts} />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 mt-3 pt-2.5 border-t border-slate-100 text-[10.5px]">
+                            <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-blue-50 text-blue-800 font-bold">
+                                <span>Current Rent</span>
+                                <span className="font-mono font-black">{fmt(totalCurrentRentPaid)}</span>
+                            </div>
+                            <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-orange-50 text-orange-800 font-bold">
+                                <span>Arrears Paid</span>
+                                <span className="font-mono font-black">{fmt(totalArrearsPaid)}</span>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
-                {/* 3. KCB Buni STK Live Stream & Reconciler */}
-                <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-4 flex flex-col justify-between">
+                {/* 3. KCB Buni STK Live Stream & Quick Trigger */}
+                <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_28px_rgba(15,40,90,0.07)] overflow-hidden flex flex-col justify-between">
                     <div>
-                        <div className="flex items-center justify-between mb-2">
-                            <span className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                                KCB Buni STK Live Gateway
+                        <div
+                            className="px-4 py-3 text-white flex items-center justify-between"
+                            style={{ background: 'linear-gradient(95deg, #065f46 0%, #059669 55%, #0d9488 100%)' }}
+                        >
+                            <span className="text-[11px] font-black uppercase tracking-wider flex items-center gap-2">
+                                <span className="w-2 h-2 rounded-full bg-emerald-300 animate-ping" />
+                                KCB Buni STK Live Stream
                             </span>
-                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                            <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-white/20 text-white border border-white/25">
                                 {kcbSuccessRate}% Success
                             </span>
                         </div>
-                        <p className="text-xs text-slate-500 mb-2">
-                            Real-time STK prompts initiated by tenants in the ARMS mobile APK.
-                        </p>
 
-                        <div className="space-y-1.5 max-h-[135px] overflow-y-auto">
-                            {kcbRequests.length === 0 ? (
-                                <p className="text-xs text-slate-400 py-3 text-center">No recent KCB STK requests logged</p>
-                            ) : kcbRequests.slice(0, 3).map((req: any) => {
-                                const isDone = req.status === 'Completed';
-                                const isFail = req.status === 'Failed' || req.status === 'Cancelled';
-                                return (
-                                    <div key={req.id} className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-100 text-xs">
-                                        <div className="min-w-0">
-                                            <div className="flex items-center gap-1.5">
-                                                <span className="font-extrabold text-slate-800 truncate">
-                                                    {req.arms_tenants?.tenant_name || `Tenant #${req.tenant_id}`}
-                                                </span>
-                                                <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded-full ${
-                                                    isDone ? 'bg-emerald-100 text-emerald-700' :
-                                                    isFail ? 'bg-rose-100 text-rose-700' :
-                                                    'bg-amber-100 text-amber-700 animate-pulse'
-                                                }`}>
-                                                    {isDone ? '✓ Paid' : isFail ? 'Failed' : 'Pending'}
-                                                </span>
-                                            </div>
-                                            <div className="text-[10px] font-mono text-slate-400 truncate">
-                                                {req.mpesa_receipt ? `Receipt: ${req.mpesa_receipt}` : req.phone}
-                                            </div>
-                                        </div>
-                                        <div className="text-right flex-shrink-0 font-mono font-black text-emerald-700 ml-2">
-                                            {fmt(req.amount_paid || req.amount)}
-                                        </div>
+                        <div className="p-4 pb-2">
+                            <p className="text-[11px] text-slate-500 font-medium mb-2.5">
+                                Live M-Pesa / KCB Buni STK prompts triggered by admins &amp; ARMS APK.
+                            </p>
+
+                            <div className="space-y-1.5 max-h-[155px] overflow-y-auto pr-0.5">
+                                {kcbRequests.length === 0 ? (
+                                    <div className="py-8 text-center text-xs text-slate-400 font-medium bg-slate-50/70 rounded-2xl border border-slate-100">
+                                        No recent KCB STK requests logged
                                     </div>
-                                );
-                            })}
+                                ) : (
+                                    kcbRequests.slice(0, 4).map((req: any) => {
+                                        const isDone = req.status === 'Completed';
+                                        const isFail = req.status === 'Failed' || req.status === 'Cancelled';
+                                        return (
+                                            <div
+                                                key={req.id}
+                                                className="flex items-center justify-between px-3 py-2 rounded-2xl bg-[#f8faff] border border-slate-200/70 text-xs hover:border-emerald-300 transition"
+                                            >
+                                                <div className="min-w-0">
+                                                    <div className="flex items-center gap-1.5">
+                                                        <span className="font-black text-slate-800 truncate">
+                                                            {req.arms_tenants?.tenant_name || `Tenant #${req.tenant_id}`}
+                                                        </span>
+                                                        <span
+                                                            className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
+                                                                isDone
+                                                                    ? 'bg-emerald-100 text-emerald-700'
+                                                                    : isFail
+                                                                    ? 'bg-rose-100 text-rose-700'
+                                                                    : 'bg-amber-100 text-amber-800 animate-pulse'
+                                                            }`}
+                                                        >
+                                                            {isDone ? '✓ Paid' : isFail ? 'Failed' : 'Pending'}
+                                                        </span>
+                                                    </div>
+                                                    <div className="text-[10px] font-mono text-slate-400 truncate mt-0.5">
+                                                        {req.mpesa_receipt ? `Receipt: ${req.mpesa_receipt}` : req.phone}
+                                                    </div>
+                                                </div>
+                                                <div className="text-right flex-shrink-0 font-mono font-black text-emerald-700 ml-2">
+                                                    {fmt(req.amount_paid || req.amount)}
+                                                </div>
+                                            </div>
+                                        );
+                                    })
+                                )}
+                            </div>
                         </div>
                     </div>
 
-                    <button
-                        onClick={() => setShowPayModal(true)}
-                        className="mt-3 w-full py-2 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition flex items-center justify-center gap-1.5 shadow-sm"
-                    >
-                        <FiSmartphone size={13} /> Initiate KCB STK Push
-                    </button>
+                    <div className="px-4 pb-4 pt-2">
+                        <button
+                            type="button"
+                            onClick={() => openPaymentModal('stk_push')}
+                            className="w-full py-2.5 rounded-2xl text-xs font-black text-white shadow-[0_6px_16px_rgba(5,150,105,0.28)] hover:scale-[1.01] transition flex items-center justify-center gap-1.5"
+                            style={{ background: 'linear-gradient(95deg, #071b45 0%, #059669 100%)' }}
+                        >
+                            <LuSmartphone size={14} />
+                            <span>Initiate KCB Buni STK Push</span>
+                        </button>
+                    </div>
                 </div>
             </div>
 
             {/* ══════════════════════════════════════════════════════════════════════
-                5. MASTER PAYMENT RECORDS DATAGRID
+                5. SUPER ULTRA MULTI-BAND GROUPED PAYMENTS DATAGRID (10 / PAGE DEFAULT)
             ══════════════════════════════════════════════════════════════════════ */}
-            <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between flex-wrap gap-3">
-                    <div>
-                        <h2 className="text-sm font-extrabold text-slate-900">
-                            Master Payments & Receipts Ledger
-                        </h2>
-                        <p className="text-xs text-slate-400 mt-0.5">
-                            Showing {filteredPayments.length} records · FIFO arrears-first reconciliation
-                        </p>
-                    </div>
+            <UltraPaymentsDataGrid
+                payments={paginatedPayments}
+                totalCount={payments.length}
+                filteredCount={filteredPayments.length}
+                tabCounts={{
+                    all: payments.length,
+                    kcb: kcbPayments.length,
+                    cash: cashPayments.length,
+                    mpesa: mpesaOnlyPayments.length,
+                    bank: bankPayments.length,
+                }}
+                activeTab={filterMethodTab}
+                onTabChange={setFilterMethodTab}
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSortChange={handleSortChange}
+                page={page}
+                perPage={perPage}
+                onPageChange={setPage}
+                onPerPageChange={setPerPage}
+                compact={compact}
+                onToggleCompact={() => setCompact((c) => !c)}
+                selectedIds={selectedIds}
+                onToggleSelect={toggleSelectRow}
+                onToggleSelectAllVisible={toggleSelectAllVisible}
+                onClearSelection={() => setSelectedIds(new Set())}
+                onExportSelectedExcel={() =>
+                    handleExportExcel(filteredPayments.filter((p) => selectedIds.has(p.payment_id)))
+                }
+                onExportSelectedPDF={() =>
+                    handleExportPDF(filteredPayments.filter((p) => selectedIds.has(p.payment_id)))
+                }
+                penaltyBalances={penaltyBalances}
+                advanceBillsMap={advanceBillsMap}
+                isKcbPayment={isKcbPayment}
+                isMpesaDirect={isMpesaDirect}
+                parseNoteTag={parseNoteTag}
+                cleanNoteDisplay={cleanNoteDisplay}
+                buildWhatsAppLink={buildWhatsAppLink}
+                onViewReceipt={viewReceipt}
+                onEditPayment={(p) => {
+                    const mMatch = p.notes?.match(/\[Month: (\d{4}-\d{2})\]/);
+                    setEditingPayment(p);
+                    setEditForm({
+                        amount: String(p.amount || ''),
+                        payment_method: p.payment_method || 'Cash',
+                        payment_month:
+                            mMatch
+                                ? mMatch[1]
+                                : p.payment_date?.slice(0, 7) || new Date().toISOString().slice(0, 7),
+                        mpesa_receipt: p.mpesa_receipt || '',
+                        mpesa_phone: p.mpesa_phone || '',
+                        reference_no: p.reference_no || '',
+                        notes_display: cleanNoteDisplay(p.notes),
+                    });
+                }}
+                onDeletePayment={(p) => setDeletingPayment(p)}
+                onCopyCode={(code) => {
+                    navigator.clipboard.writeText(code);
+                    toast.success(`Copied ${code} to clipboard!`);
+                }}
+                totals={scopeTotals}
+            />
 
-                    {/* Method Channel Tabs */}
-                    <div className="flex items-center gap-1.5 bg-slate-100/90 p-1 rounded-2xl">
-                        {[
-                            { key: 'all', label: `All Settlements (${payments.length})` },
-                            { key: 'kcb', label: `💳 KCB Buni STK (${kcbPayments.length})` },
-                            { key: 'cash', label: `💵 Cash (${cashPayments.length})` },
-                            { key: 'mpesa', label: `📱 Direct M-Pesa (${mpesaOnlyPayments.length})` },
-                            { key: 'bank', label: `🏦 Bank (${bankPayments.length})` },
-                        ].map(tab => (
-                            <button
-                                key={tab.key}
-                                onClick={() => setFilterMethodTab(tab.key as any)}
-                                className={`px-3 py-1 rounded-xl text-xs font-bold transition ${
-                                    filterMethodTab === tab.key
-                                        ? 'bg-white text-indigo-700 shadow-sm border border-slate-200/70'
-                                        : 'text-slate-600 hover:text-slate-900'
-                                }`}
-                            >
-                                {tab.label}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-
-                <div className="overflow-x-auto">
-                    <table className="w-full border-collapse" style={{ fontSize: 11 }}>
-                        <thead>
-                            <tr className="border-b border-gray-100">
-                                {paymentTableHeaders.map((h, i) => (
-                                    <th
-                                        key={i}
-                                        className={`px-2.5 py-2.5 text-[9px] font-bold uppercase tracking-wider whitespace-nowrap ${
-                                            h.align === 'right' ? 'text-right' : h.align === 'center' ? 'text-center' : 'text-left'
-                                        }`}
-                                        style={{ background: h.bg, color: h.color, borderBottom: `2px solid ${h.color}30` }}
-                                    >
-                                        {h.label}
-                                    </th>
-                                ))}
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                            {filteredPayments.length === 0 ? (
-                                <tr>
-                                    <td colSpan={15} className="text-center py-14 text-slate-400">
-                                        <div className="flex flex-col items-center gap-2">
-                                            <span className="text-4xl">{payments.length === 0 ? '📭' : '🔍'}</span>
-                                            <p className="text-sm font-bold text-slate-700">
-                                                {payments.length === 0 ? 'No payments recorded yet' : 'No records match your active search filters'}
-                                            </p>
-                                            <p className="text-xs text-slate-400">Try broadening your search query or reset filters</p>
-                                        </div>
-                                    </td>
-                                </tr>
-                            ) : paginatedPayments.map(p => {
-                                const monthMatch = p.notes?.match(/\[Month: (\d{4}-\d{2})\]/);
-                                const timeMatch = p.notes?.match(/\[Time: (.+?)\]/);
-                                const payTime = timeMatch ? timeMatch[1] : new Date(p.payment_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                                const arrearsPaid = p.arrears_paid || 0;
-                                const currentRentPaid = p.current_rent_paid || 0;
-                                const tenantBalance = p.arms_tenants?.balance || 0;
-                                const arrearsRemaining = Math.max(0, tenantBalance);
-                                const isKcb = isKcbPayment(p);
-                                const isMpesa = isMpesaDirect(p);
-                                const tid = p.arms_tenants?.tenant_id ?? p.tenant_id;
-                                const pb = tid ? (penaltyBalances[tid] || { total: 0, count: 0 }) : { total: 0, count: 0 };
-                                const penaltyTotal = pb.total || 0;
-                                const finalDebt = arrearsRemaining + penaltyTotal;
-
-                                return (
-                                    <tr
-                                        key={p.payment_id}
-                                        style={{ borderBottom: '1px solid #f1f5f9' }}
-                                        onMouseEnter={e => (e.currentTarget as HTMLTableRowElement).style.background = '#fafbff'}
-                                        onMouseLeave={e => (e.currentTarget as HTMLTableRowElement).style.background = ''}
-                                        className="group transition"
-                                    >
-                                        <td className="px-2.5 py-2 whitespace-nowrap text-slate-700">
-                                            <div className="font-bold text-slate-900">{new Date(p.payment_date).toLocaleDateString('en-KE')}</div>
-                                            <div className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5 font-mono">
-                                                <FiClock size={10} /> {payTime}
-                                            </div>
-                                        </td>
-                                        <td className="px-2.5 py-2 font-semibold text-slate-900 whitespace-nowrap">
-                                            <div className="font-bold text-slate-900">{p.arms_tenants?.tenant_name || '-'}</div>
-                                            <div className="text-[10px] text-slate-400 font-mono">
-                                                {p.arms_tenants?.phone || 'No phone'}
-                                            </div>
-                                        </td>
-                                        <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap">
-                                            <div className="font-semibold text-slate-800">{p.arms_locations?.location_name || '-'}</div>
-                                            <div className="text-[10px] text-slate-400 font-mono">Room {p.arms_tenants?.arms_units?.unit_name || '-'}</div>
-                                        </td>
-                                        <td className="px-2.5 py-2 whitespace-nowrap">
-                                            {(() => {
-                                                const billingMonth = p.arms_billing?.billing_month;
-                                                const payMonth = billingMonth || (monthMatch ? monthMatch[1] : null) || p.payment_date?.slice(0, 7);
-                                                const nowL = new Date();
-                                                const currentMo = `${nowL.getFullYear()}-${String(nowL.getMonth() + 1).padStart(2, '0')}`;
-                                                const isArrear = payMonth && payMonth < currentMo;
-
-                                                if (!payMonth || payMonth === '-') return <span className="text-slate-300">—</span>;
-
-                                                const monthLabel = new Date(payMonth + '-02').toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
-
-                                                if (isArrear) {
-                                                    return (
-                                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200">
-                                                            ⏰ {monthLabel}
-                                                        </span>
-                                                    );
-                                                }
-                                                return (
-                                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200">
-                                                        🏠 {monthLabel}
-                                                    </span>
-                                                );
-                                            })()}
-                                        </td>
-                                        <td className="px-2.5 py-2 text-right font-mono font-black text-emerald-600 whitespace-nowrap">
-                                            {fmt(p.amount)}
-                                        </td>
-                                        <td className="px-2.5 py-2 text-right font-mono font-bold text-orange-600 whitespace-nowrap">
-                                            {arrearsPaid > 0 ? fmt(arrearsPaid) : <span className="text-slate-300 font-normal">—</span>}
-                                        </td>
-                                        <td className="px-2.5 py-2 text-right font-mono font-bold text-blue-600 whitespace-nowrap">
-                                            {currentRentPaid > 0 ? fmt(currentRentPaid) : <span className="text-slate-300 font-normal">—</span>}
-                                        </td>
-                                        {/* 💰 Prepayment / Advance Column */}
-                                        <td className="px-2.5 py-2 text-center whitespace-nowrap">
-                                            {(() => {
-                                                const creditAmt = parseNoteTag(p.notes, 'Credit');
-                                                const billingMonth = p.arms_billing?.billing_month;
-                                                const payMonth = billingMonth || (monthMatch ? monthMatch[1] : null) || p.payment_date?.slice(0, 7);
-                                                const isFuture = payMonth && payMonth >= '2026-12';
-                                                const advInfo = tid ? advanceBillsMap[tid] : null;
-
-                                                if (creditAmt > 0) {
-                                                    return (
-                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-50 text-purple-700 border border-purple-200">
-                                                            🎁 +{fmt(creditAmt)} Credit
-                                                        </span>
-                                                    );
-                                                }
-                                                if (isFuture) {
-                                                    return (
-                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-teal-50 text-teal-800 border border-teal-200">
-                                                            📅 Dec Advance
-                                                        </span>
-                                                    );
-                                                }
-                                                if (advInfo && advInfo.amount_paid > 0) {
-                                                    return (
-                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                                            ✓ Dec Advance ({fmt(advInfo.amount_paid)})
-                                                        </span>
-                                                    );
-                                                }
-                                                return <span className="text-slate-300 font-normal">—</span>;
-                                            })()}
-                                        </td>
-                                        <td className="px-2.5 py-2 text-right font-mono font-bold whitespace-nowrap">
-                                            {arrearsRemaining > 0 ? (
-                                                <span className="text-rose-600 font-bold">{fmt(arrearsRemaining)}</span>
-                                            ) : (
-                                                <span className="text-emerald-600 text-[10px]">✓ Clear</span>
-                                            )}
-                                        </td>
-                                        {/* ⚡ Late Penalty Column */}
-                                        <td className="px-2.5 py-2 text-right font-mono font-bold whitespace-nowrap">
-                                            {penaltyTotal > 0 ? (
-                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                                                    ⚡ +{fmt(penaltyTotal)}
-                                                    <span className="text-[8px] text-rose-500 font-medium">({pb.count}d)</span>
-                                                </span>
-                                            ) : (
-                                                <span className="text-emerald-600 text-[10px]">✓ None</span>
-                                            )}
-                                        </td>
-                                        {/* 🏦 Final Debt Column (Rent + Penalty) */}
-                                        <td className="px-2.5 py-2 text-right font-mono font-extrabold whitespace-nowrap">
-                                            {finalDebt > 0 ? (
-                                                <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200 font-black text-[11px]">
-                                                    {fmt(finalDebt)}
-                                                </span>
-                                            ) : (
-                                                <span className="px-1.5 py-0.5 rounded bg-green-50 text-green-700 border border-green-200 text-[10px] font-bold">
-                                                    ✓ Settled
-                                                </span>
-                                            )}
-                                        </td>
-                                        <td className="px-2.5 py-2 text-center whitespace-nowrap">
-                                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                                                isKcb
-                                                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-300 shadow-sm'
-                                                    : isMpesa
-                                                    ? 'bg-teal-50 text-teal-700 border border-teal-200'
-                                                    : p.payment_method === 'Cash'
-                                                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                                                    : 'bg-purple-50 text-purple-700 border border-purple-200'
-                                            }`}>
-                                                {isKcb ? '💳' : isMpesa ? '📱' : p.payment_method === 'Cash' ? '💵' : '🏦'}{' '}
-                                                {isKcb ? 'KCB Buni STK' : p.payment_method}
-                                            </span>
-                                        </td>
-                                        <td className="px-2.5 py-2 text-[10px] font-mono text-slate-700 whitespace-nowrap">
-                                            <div className="flex items-center gap-1">
-                                                {isKcb && p.mpesa_receipt && (
-                                                    <span className="text-[9px] font-black px-1 py-0.2 rounded bg-emerald-100 text-emerald-800 font-sans">
-                                                        KCB
-                                                    </span>
-                                                )}
-                                                <span className="font-bold">{p.mpesa_receipt || p.reference_no || '-'}</span>
-                                                {(p.mpesa_receipt || p.reference_no) && (
-                                                    <button
-                                                        onClick={() => {
-                                                            navigator.clipboard.writeText(p.mpesa_receipt || p.reference_no);
-                                                            toast.success('Receipt code copied to clipboard!');
-                                                        }}
-                                                        className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-indigo-600 transition"
-                                                        title="Copy Code"
-                                                    >
-                                                        <FiCopy size={11} />
-                                                    </button>
-                                                )}
-                                            </div>
-                                        </td>
-                                        <td className="px-2.5 py-2 text-[10px] text-slate-500 font-medium whitespace-nowrap">
-                                            {p.recorded_by === 'KCB Buni STK Auto' ? (
-                                                <span className="inline-flex items-center gap-1 text-emerald-700 font-bold">
-                                                    🤖 ARMS APK Auto
-                                                </span>
-                                            ) : (
-                                                p.recorded_by || '-'
-                                            )}
-                                        </td>
-                                        <td className="px-3.5 py-3 text-center">
-                                            <div className="flex items-center justify-center gap-1.5 opacity-90 group-hover:opacity-100 transition">
-                                                <button
-                                                    onClick={() => viewReceipt(p)}
-                                                    className="w-7 h-7 rounded-xl flex items-center justify-center bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200 transition"
-                                                    title="Print / View Official Receipt"
-                                                >
-                                                    <FiPrinter size={12} />
-                                                </button>
-                                                <button
-                                                    onClick={() => {
-                                                        const mMatch = p.notes?.match(/\[Month: (\d{4}-\d{2})\]/);
-                                                        setEditingPayment(p);
-                                                        setEditForm({
-                                                            amount: String(p.amount || ''),
-                                                            payment_method: p.payment_method || 'Cash',
-                                                            payment_month: mMatch ? mMatch[1] : p.payment_date?.slice(0, 7) || new Date().toISOString().slice(0, 7),
-                                                            mpesa_receipt: p.mpesa_receipt || '',
-                                                            mpesa_phone: p.mpesa_phone || '',
-                                                            reference_no: p.reference_no || '',
-                                                            notes_display: cleanNoteDisplay(p.notes),
-                                                        });
-                                                    }}
-                                                    className="w-7 h-7 rounded-xl flex items-center justify-center bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200 transition"
-                                                    title="Edit Payment"
-                                                >
-                                                    <FiEdit2 size={12} />
-                                                </button>
-                                                <button
-                                                    onClick={() => setDeletingPayment(p)}
-                                                    className="w-7 h-7 rounded-xl flex items-center justify-center bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 transition"
-                                                    title="Delete Payment"
-                                                >
-                                                    <FiTrash2 size={12} />
-                                                </button>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                </div>
-
-                {/* Ultra Pagination */}
-                <Pagination
-                    total={filteredPayments.length}
-                    page={page}
-                    perPage={perPage}
-                    onPage={setPage}
-                    onPerPage={setPerPage}
-                />
-
-                {/* Summary Strip */}
-                {payments.length > 0 && (
-                    <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between flex-wrap gap-3 text-xs font-bold text-slate-700">
-                        <span className="text-slate-400 font-normal">Scope total: {filteredPayments.length} payments</span>
-                        <div className="flex items-center gap-4 flex-wrap">
-                            <span className="text-emerald-700">Total Paid: {fmt(totalAll)}</span>
-                            <span>•</span>
-                            <span className="text-orange-700">Arrears Cleared: {fmt(totalArrearsPaid)}</span>
-                            <span>•</span>
-                            <span className="text-blue-700">Current Rent: {fmt(totalCurrentRentPaid)}</span>
-                        </div>
-                    </div>
-                )}
-            </div>
-
-            {/* ════════════════ PAYMENT MODAL ════════════════ */}
+            {/* ════════════════ PAY RENT MODAL ════════════════ */}
             <PaymentModal
                 isOpen={showPayModal}
                 onClose={() => setShowPayModal(false)}
                 tenants={tenants}
                 locationId={locationId}
+                initialMethod={payModalInitialMethod}
                 onPaymentRecorded={() => loadData(locationId)}
             />
 
@@ -1437,178 +1602,339 @@ export default function PaymentsPage() {
             {showAddChargeModal && (
                 <AddChargeModal
                     isOpen={showAddChargeModal}
-                    onClose={() => { setShowAddChargeModal(false); setAddChargeTenantId(null); }}
+                    onClose={() => {
+                        setShowAddChargeModal(false);
+                        setAddChargeTenantId(null);
+                    }}
                     tenants={tenants}
                     initialTenantId={addChargeTenantId}
                     onSuccess={() => loadData(locationId)}
                 />
             )}
 
-            {/* ════════════════ EDIT PAYMENT MODAL ════════════════ */}
-            {editingPayment && (() => {
-                const editAmount = parseFloat(editForm.amount) || 0;
-                const isMpesa = editForm.payment_method === 'M-Pesa' || editForm.payment_method === 'KCB Buni' || editForm.payment_method?.startsWith('Jenga');
-                return (
-                    <div className="modal-overlay" onClick={() => setEditingPayment(null)}>
-                        <div className="modal-content" style={{ maxWidth: 560 }} onClick={e => e.stopPropagation()}>
-                            <div className="relative overflow-hidden" style={{ background: 'linear-gradient(135deg, #1e40af, #4f46e5, #7c3aed)' }}>
-                                <div className="relative px-6 py-5 flex items-center justify-between text-white">
-                                    <div className="flex items-center gap-3">
-                                        <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur flex items-center justify-center">
-                                            <FiEdit2 size={18} className="text-white" />
+            {/* ════════════════ EXECUTIVE AURORA EDIT PAYMENT MODAL ════════════════ */}
+            {editingPayment &&
+                (() => {
+                    const isMpesaEdit =
+                        editForm.payment_method === 'M-Pesa' ||
+                        editForm.payment_method === 'KCB Buni' ||
+                        editForm.payment_method?.startsWith('Jenga');
+                    const methodTiles = [
+                        {
+                            id: 'KCB Buni',
+                            icon: '💳',
+                            bg: 'linear-gradient(135deg, #071b45 0%, #059669 100%)',
+                            border: 'border-emerald-200',
+                        },
+                        {
+                            id: 'Cash',
+                            icon: '💵',
+                            bg: 'linear-gradient(135deg, #d97706 0%, #f59e0b 100%)',
+                            border: 'border-amber-200',
+                        },
+                        {
+                            id: 'M-Pesa',
+                            icon: '📱',
+                            bg: 'linear-gradient(135deg, #0891b2 0%, #06b6d4 100%)',
+                            border: 'border-cyan-200',
+                        },
+                        {
+                            id: 'Bank Transfer',
+                            icon: '🏦',
+                            bg: 'linear-gradient(135deg, #1d4ed8 0%, #7c3aed 100%)',
+                            border: 'border-indigo-200',
+                        },
+                    ];
+
+                    return (
+                        <div
+                            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#071b45]/60 backdrop-blur-md animate-fadeIn"
+                            onClick={() => setEditingPayment(null)}
+                        >
+                            <div
+                                className="bg-white rounded-[28px] border-2 border-white shadow-[0_24px_75px_rgba(7,27,69,0.45)] w-full max-w-[600px] overflow-hidden flex flex-col animate-scaleUp"
+                                onClick={(e) => e.stopPropagation()}
+                            >
+                                {/* Radiant Aurora Header */}
+                                <div
+                                    className="relative overflow-hidden px-6 py-4 flex items-center justify-between text-white"
+                                    style={{
+                                        background: 'linear-gradient(125deg, #071b45 0%, #4f46e5 55%, #059669 100%)',
+                                    }}
+                                >
+                                    <div className="relative flex items-center gap-3">
+                                        <div className="w-10 h-10 rounded-2xl bg-white/20 backdrop-blur flex items-center justify-center border border-white/25">
+                                            <FiEdit2 size={18} className="text-emerald-200" />
                                         </div>
                                         <div>
-                                            <h2 className="text-base font-extrabold text-white">Edit Payment Record</h2>
-                                            <p className="text-blue-200 text-xs mt-0.5">Changes will recompute tenant billing balances via FIFO</p>
+                                            <h2 className="text-base font-black text-white leading-tight">
+                                                Edit Payment Record
+                                            </h2>
+                                            <p className="text-cyan-100 text-[11px] font-semibold mt-0.5">
+                                                Updates automatically recompute FIFO tenant balances
+                                            </p>
                                         </div>
                                     </div>
-                                    <button onClick={() => setEditingPayment(null)} className="p-2 rounded-xl text-white/60 hover:text-white hover:bg-white/10 transition">
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditingPayment(null)}
+                                        className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition"
+                                    >
                                         <FiX size={16} />
                                     </button>
                                 </div>
-                            </div>
 
-                            <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
-                                <div className="rounded-2xl p-4 border border-indigo-100 bg-indigo-50/60">
-                                    <p className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider mb-0.5">Tenant Folio</p>
-                                    <p className="text-base font-extrabold text-indigo-900">{editingPayment.arms_tenants?.tenant_name || '—'}</p>
-                                    <p className="text-xs text-indigo-600 mt-0.5">
-                                        Room {editingPayment.arms_tenants?.arms_units?.unit_name || '—'} · Phone {editingPayment.arms_tenants?.phone || '—'}
-                                    </p>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="text-xs font-bold text-slate-700 mb-1 block">Amount (KES) *</label>
-                                        <input
-                                            type="number" min="1" step="any"
-                                            value={editForm.amount}
-                                            onChange={e => setEditForm({ ...editForm, amount: e.target.value })}
-                                            className="input-field text-base font-extrabold"
-                                            placeholder="0.00"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="text-xs font-bold text-slate-700 mb-1 block">For Month *</label>
-                                        <input
-                                            type="month"
-                                            value={editForm.payment_month}
-                                            onChange={e => setEditForm({ ...editForm, payment_month: e.target.value })}
-                                            className="input-field"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <label className="text-xs font-bold text-slate-700 mb-1 block">Payment Method</label>
-                                    <div className="flex flex-wrap gap-2">
-                                        {[
-                                            { id: 'KCB Buni', icon: '💳', color: '#10b981' },
-                                            { id: 'Cash', icon: '💵', color: '#3b82f6' },
-                                            { id: 'M-Pesa', icon: '📱', color: '#06b6d4' },
-                                            { id: 'Bank Transfer', icon: '🏦', color: '#6366f1' },
-                                        ].map(m => (
-                                            <button
-                                                key={m.id}
-                                                type="button"
-                                                onClick={() => setEditForm({ ...editForm, payment_method: m.id })}
-                                                className="px-3 py-1.5 rounded-xl text-xs font-bold border-2 transition"
-                                                style={editForm.payment_method === m.id
-                                                    ? { background: m.color, color: 'white', borderColor: m.color }
-                                                    : { background: 'white', color: m.color, borderColor: `${m.color}40` }}
+                                <div className="p-5 sm:p-6 space-y-4 max-h-[75vh] overflow-y-auto bg-gradient-to-b from-[#f4f8ff] via-white to-[#f2fdf9]">
+                                    {/* Folio Summary */}
+                                    <div className="rounded-2xl p-3.5 bg-gradient-to-r from-[#eff6ff] via-white to-[#ecfdf5] border border-indigo-200 flex items-center justify-between gap-3">
+                                        <div className="flex items-center gap-3 min-w-0">
+                                            <div
+                                                className="w-10 h-10 rounded-2xl flex items-center justify-center text-white text-sm font-black shrink-0"
+                                                style={{ background: 'linear-gradient(135deg, #4f46e5, #059669)' }}
                                             >
-                                                {m.icon} {m.id}
-                                            </button>
-                                        ))}
+                                                {(editingPayment.arms_tenants?.tenant_name || 'T')
+                                                    .charAt(0)
+                                                    .toUpperCase()}
+                                            </div>
+                                            <div className="min-w-0">
+                                                <p className="text-[10px] font-black text-indigo-600 uppercase tracking-wider">
+                                                    Tenant Folio
+                                                </p>
+                                                <p className="text-sm sm:text-base font-black text-slate-900 truncate">
+                                                    {editingPayment.arms_tenants?.tenant_name || '—'}
+                                                </p>
+                                                <p className="text-[11px] font-semibold text-slate-500">
+                                                    Room{' '}
+                                                    <b className="text-indigo-700">
+                                                        {editingPayment.arms_tenants?.arms_units?.unit_name || '—'}
+                                                    </b>{' '}
+                                                    · {editingPayment.arms_tenants?.phone || '—'}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <span className="px-3 py-1 rounded-full text-xs font-black bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono shrink-0">
+                                            Was {fmt(editingPayment.amount)}
+                                        </span>
                                     </div>
-                                </div>
 
-                                {isMpesa && (
+                                    {/* Amount & Month (with AuroraSelect) */}
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div>
+                                            <label className="text-[10.5px] font-black uppercase tracking-wider text-emerald-800 mb-1 block">
+                                                Amount (KES) *
+                                            </label>
+                                            <div className="relative">
+                                                <span className="absolute left-3 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                                                    KES
+                                                </span>
+                                                <input
+                                                    type="number"
+                                                    min="1"
+                                                    step="any"
+                                                    value={editForm.amount}
+                                                    onChange={(e) => setEditForm({ ...editForm, amount: e.target.value })}
+                                                    className="w-full pl-14 pr-3 py-2.5 bg-white border border-emerald-200 rounded-2xl text-base font-black text-slate-900 focus:outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
+                                                    placeholder="0.00"
+                                                />
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <label className="text-[10.5px] font-black uppercase tracking-wider text-indigo-800 mb-1 block">
+                                                For Billing Month *
+                                            </label>
+                                            <AuroraSelect
+                                                value={editForm.payment_month}
+                                                onChange={(val) => setEditForm({ ...editForm, payment_month: val })}
+                                                options={editMonthOptions}
+                                                searchPlaceholder="Search month…"
+                                                accentColor="indigo"
+                                                icon={<LuCalendar size={13} />}
+                                                iconBgClass="bg-indigo-100 text-indigo-700"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    {/* Payment Method Tiles */}
+                                    <div>
+                                        <label className="text-[10.5px] font-black uppercase tracking-wider text-slate-600 mb-1.5 block">
+                                            Payment Channel
+                                        </label>
+                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                            {methodTiles.map((m) => {
+                                                const active = editForm.payment_method === m.id;
+                                                return (
+                                                    <button
+                                                        key={m.id}
+                                                        type="button"
+                                                        onClick={() => setEditForm({ ...editForm, payment_method: m.id })}
+                                                        className={`flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-2xl text-xs font-black border transition ${
+                                                            active
+                                                                ? 'text-white border-transparent shadow-md scale-[1.02]'
+                                                                : `bg-white text-slate-700 ${m.border} hover:bg-slate-50`
+                                                        }`}
+                                                        style={active ? { background: m.bg } : undefined}
+                                                    >
+                                                        <span>{m.icon}</span>
+                                                        <span className="truncate">{m.id}</span>
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+
+                                    {isMpesaEdit && (
+                                        <div className="grid grid-cols-2 gap-3 p-3 rounded-2xl bg-emerald-50/50 border border-emerald-200/80">
+                                            <div>
+                                                <label className="text-[10px] font-black uppercase tracking-wider text-emerald-800 mb-1 block">
+                                                    M-Pesa / KCB Code
+                                                </label>
+                                                <input
+                                                    value={editForm.mpesa_receipt}
+                                                    onChange={(e) =>
+                                                        setEditForm({
+                                                            ...editForm,
+                                                            mpesa_receipt: e.target.value.toUpperCase(),
+                                                        })
+                                                    }
+                                                    className="w-full px-3 py-2 bg-white border border-emerald-200 rounded-xl text-xs font-mono font-black text-slate-800 uppercase focus:outline-none focus:border-emerald-500"
+                                                    placeholder="e.g. QX1234ABCD"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="text-[10px] font-black uppercase tracking-wider text-emerald-800 mb-1 block">
+                                                    Sender Phone
+                                                </label>
+                                                <input
+                                                    value={editForm.mpesa_phone}
+                                                    onChange={(e) =>
+                                                        setEditForm({ ...editForm, mpesa_phone: e.target.value })
+                                                    }
+                                                    className="w-full px-3 py-2 bg-white border border-emerald-200 rounded-xl text-xs font-mono font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+                                                    placeholder="07XXXXXXXX"
+                                                />
+                                            </div>
+                                        </div>
+                                    )}
+
                                     <div className="grid grid-cols-2 gap-3">
                                         <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">M-Pesa Code</label>
+                                            <label className="text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1 block">
+                                                Reference No.
+                                            </label>
                                             <input
-                                                value={editForm.mpesa_receipt}
-                                                onChange={e => setEditForm({ ...editForm, mpesa_receipt: e.target.value })}
-                                                className="input-field font-mono"
-                                                placeholder="e.g. QX1234ABCD"
+                                                value={editForm.reference_no}
+                                                onChange={(e) =>
+                                                    setEditForm({ ...editForm, reference_no: e.target.value })
+                                                }
+                                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
+                                                placeholder="Optional"
                                             />
                                         </div>
                                         <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">Phone Number</label>
+                                            <label className="text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1 block">
+                                                Notes
+                                            </label>
                                             <input
-                                                value={editForm.mpesa_phone}
-                                                onChange={e => setEditForm({ ...editForm, mpesa_phone: e.target.value })}
-                                                className="input-field"
-                                                placeholder="07XXXXXXXX"
+                                                value={editForm.notes_display}
+                                                onChange={(e) =>
+                                                    setEditForm({ ...editForm, notes_display: e.target.value })
+                                                }
+                                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
+                                                placeholder="Optional"
                                             />
                                         </div>
                                     </div>
-                                )}
+                                </div>
 
-                                <div className="grid grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="text-xs font-bold text-slate-700 mb-1 block">Reference No.</label>
-                                        <input
-                                            value={editForm.reference_no}
-                                            onChange={e => setEditForm({ ...editForm, reference_no: e.target.value })}
-                                            className="input-field"
-                                            placeholder="Optional"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="text-xs font-bold text-slate-700 mb-1 block">Notes</label>
-                                        <input
-                                            value={editForm.notes_display}
-                                            onChange={e => setEditForm({ ...editForm, notes_display: e.target.value })}
-                                            className="input-field"
-                                            placeholder="Optional"
-                                        />
-                                    </div>
+                                <div className="px-6 py-4 border-t border-indigo-100 flex gap-3 justify-end bg-[#f8faff]">
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditingPayment(null)}
+                                        className="px-4 py-2 rounded-full text-xs font-black text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 transition"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleEditSave}
+                                        disabled={actionLoading || !editForm.amount || parseFloat(editForm.amount) <= 0}
+                                        className="inline-flex items-center gap-1.5 px-6 py-2.5 rounded-full text-xs font-black text-white shadow-[0_8px_20px_rgba(79,70,229,0.35)] transition disabled:opacity-50"
+                                        style={{
+                                            background: 'linear-gradient(95deg, #071b45 0%, #4f46e5 55%, #059669 100%)',
+                                        }}
+                                    >
+                                        <LuCheck size={14} />
+                                        <span>{actionLoading ? 'Saving…' : 'Save & Reallocate via FIFO'}</span>
+                                    </button>
                                 </div>
                             </div>
-
-                            <div className="px-6 py-4 border-t border-slate-100 flex gap-3 justify-end bg-slate-50">
-                                <button onClick={() => setEditingPayment(null)} className="btn-outline">Cancel</button>
-                                <button
-                                    onClick={handleEditSave}
-                                    disabled={actionLoading || !editForm.amount || parseFloat(editForm.amount) <= 0}
-                                    className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-extrabold text-white transition disabled:opacity-50"
-                                    style={{ background: 'linear-gradient(135deg, #4f46e5, #7c3aed)' }}
-                                >
-                                    {actionLoading ? 'Saving…' : 'Save & Reallocate'}
-                                </button>
-                            </div>
                         </div>
-                    </div>
-                );
-            })()}
+                    );
+                })()}
 
-            {/* ════════════════ DELETE PAYMENT MODAL ════════════════ */}
+            {/* ════════════════ EXECUTIVE DELETE PAYMENT MODAL ════════════════ */}
             {deletingPayment && (
-                <div className="modal-overlay" onClick={() => setDeletingPayment(null)}>
-                    <div className="modal-content" style={{ maxWidth: 420 }} onClick={e => e.stopPropagation()}>
-                        <div className="p-6 text-center">
-                            <div className="w-16 h-16 rounded-full bg-rose-100 flex items-center justify-center mx-auto mb-4">
-                                <FiTrash2 size={26} className="text-rose-600" />
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#071b45]/60 backdrop-blur-md animate-fadeIn"
+                    onClick={() => setDeletingPayment(null)}
+                >
+                    <div
+                        className="bg-white rounded-[28px] border-2 border-white shadow-[0_24px_70px_rgba(159,18,57,0.35)] w-full max-w-[440px] overflow-hidden animate-scaleUp"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div
+                            className="px-6 py-4 text-white flex items-center justify-between"
+                            style={{ background: 'linear-gradient(125deg, #881337 0%, #e11d48 60%, #f59e0b 100%)' }}
+                        >
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center">
+                                    <FiTrash2 size={17} />
+                                </div>
+                                <div>
+                                    <h2 className="text-base font-black">Reverse Payment Record?</h2>
+                                    <p className="text-[11px] text-rose-100 font-medium">
+                                        FIFO debt &amp; cleared bills will be restored
+                                    </p>
+                                </div>
                             </div>
-                            <h2 className="text-lg font-bold text-slate-900 mb-1">Delete Payment Record?</h2>
-                            <p className="text-2xl font-black text-rose-600 my-2">{fmt(deletingPayment.amount)}</p>
-                            <p className="text-xs text-slate-500">
-                                Recorded for <strong>{deletingPayment.arms_tenants?.tenant_name}</strong>
+                            <button
+                                type="button"
+                                onClick={() => setDeletingPayment(null)}
+                                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center"
+                            >
+                                <FiX size={15} />
+                            </button>
+                        </div>
+
+                        <div className="p-6 text-center space-y-3 bg-gradient-to-b from-rose-50/40 to-white">
+                            <p className="text-3xl font-black text-rose-600 font-mono">{fmt(deletingPayment.amount)}</p>
+                            <p className="text-xs text-slate-600">
+                                Recorded for{' '}
+                                <strong className="text-slate-900">
+                                    {deletingPayment.arms_tenants?.tenant_name || 'Tenant'}
+                                </strong>
                             </p>
-                            <p className="text-xs text-amber-700 bg-amber-50 rounded-xl px-3 py-2 mt-3 border border-amber-200">
-                                ⚠️ Tenant debt balance and cleared bills will be automatically restored.
+                            <p className="text-xs font-semibold text-amber-800 bg-amber-50 rounded-2xl px-3.5 py-2.5 border border-amber-200">
+                                ⚠️ Deleting this payment reverses its FIFO allocations and restores the owed balance on the tenant folio.
                             </p>
                         </div>
-                        <div className="px-6 pb-6 flex gap-3">
-                            <button onClick={() => setDeletingPayment(null)} className="btn-outline flex-1">Cancel</button>
+
+                        <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex gap-3">
                             <button
+                                type="button"
+                                onClick={() => setDeletingPayment(null)}
+                                className="flex-1 py-2.5 rounded-full text-xs font-black text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 transition"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
                                 onClick={handleDeleteConfirm}
                                 disabled={actionLoading}
-                                className="flex-1 px-4 py-2 rounded-xl bg-rose-600 text-white text-sm font-bold hover:bg-rose-700 transition"
+                                className="flex-1 py-2.5 rounded-full text-xs font-black text-white shadow-md hover:opacity-95 transition disabled:opacity-50"
+                                style={{ background: 'linear-gradient(95deg, #be123c 0%, #e11d48 100%)' }}
                             >
-                                {actionLoading ? 'Deleting…' : 'Confirm Delete'}
+                                {actionLoading ? 'Deleting…' : 'Confirm Reverse & Delete'}
                             </button>
                         </div>
                     </div>

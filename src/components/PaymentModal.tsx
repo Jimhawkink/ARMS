@@ -11,6 +11,15 @@ import {
     FiX, FiRefreshCw, FiCheck, FiDollarSign, FiCalendar, FiUser,
     FiSmartphone, FiCreditCard, FiZap, FiList, FiEdit3, FiPlusCircle, FiArrowRight
 } from 'react-icons/fi';
+import {
+    LuCalendar,
+    LuCheck,
+    LuDollarSign,
+    LuSlidersHorizontal,
+    LuSparkles,
+    LuWallet,
+} from 'react-icons/lu';
+import { AuroraSelect, type AuroraSelectOption } from '@/components/ui/AuroraSelect';
 import RentReceipt from '@/components/RentReceipt';
 import SearchableTenantSelector from '@/components/SearchableTenantSelector';
 import ArrearsBreakdownTable from '@/components/ArrearsBreakdownTable';
@@ -28,6 +37,7 @@ interface PaymentModalProps {
     tenants: any[];
     locationId: number | null;
     onPaymentRecorded: () => void;
+    initialMethod?: string;
 }
 
 // Clean month generator without vacation tags (includes future advance months)
@@ -48,15 +58,67 @@ function getMonthOptions() {
 }
 
 const PAYMENT_METHODS = [
-    { key: 'Cash', icon: '💵', label: 'Cash' },
-    { key: 'M-Pesa', icon: '📱', label: 'M-Pesa' },
-    { key: 'stk_push', icon: '💳', label: 'KCB STK' },
-    { key: 'Bank Transfer', icon: '🏦', label: 'Bank' },
-    { key: 'Cheque', icon: '📄', label: 'Cheque' },
-    { key: 'mpesa_callback', icon: '🔄', label: 'C2B Match' },
+    {
+        key: 'Cash',
+        icon: '💵',
+        label: 'Cash',
+        activeBg: 'linear-gradient(135deg, #d97706 0%, #f59e0b 100%)',
+        ring: 'shadow-amber-500/30',
+        border: 'border-amber-200 hover:border-amber-400',
+    },
+    {
+        key: 'M-Pesa',
+        icon: '📱',
+        label: 'M-Pesa',
+        activeBg: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
+        ring: 'shadow-emerald-500/30',
+        border: 'border-emerald-200 hover:border-emerald-400',
+    },
+    {
+        key: 'stk_push',
+        icon: '💳',
+        label: 'KCB STK',
+        activeBg: 'linear-gradient(135deg, #071b45 0%, #0d9488 100%)',
+        ring: 'shadow-teal-500/30',
+        border: 'border-teal-200 hover:border-teal-400',
+    },
+    {
+        key: 'Bank Transfer',
+        icon: '🏦',
+        label: 'Bank',
+        activeBg: 'linear-gradient(135deg, #1d4ed8 0%, #4f46e5 100%)',
+        ring: 'shadow-blue-500/30',
+        border: 'border-blue-200 hover:border-blue-400',
+    },
+    {
+        key: 'Cheque',
+        icon: '📄',
+        label: 'Cheque',
+        activeBg: 'linear-gradient(135deg, #6d28d9 0%, #8b5cf6 100%)',
+        ring: 'shadow-purple-500/30',
+        border: 'border-purple-200 hover:border-purple-400',
+    },
+    {
+        key: 'mpesa_callback',
+        icon: '🔄',
+        label: 'C2B Match',
+        activeBg: 'linear-gradient(135deg, #0891b2 0%, #06b6d4 100%)',
+        ring: 'shadow-cyan-500/30',
+        border: 'border-cyan-200 hover:border-cyan-400',
+    },
 ];
 
-export default function PaymentModal({ isOpen, onClose, tenants, locationId, onPaymentRecorded }: PaymentModalProps) {
+const ADJUST_CATEGORY_OPTIONS: AuroraSelectOption[] = [
+    { value: 'Water', label: '💧 Water Bill', badge: 'Utility', badgeTone: 'blue' },
+    { value: 'Electricity', label: '⚡ Electricity', badge: 'Utility', badgeTone: 'amber' },
+    { value: 'Garbage', label: '🗑️ Garbage', badge: 'Service', badgeTone: 'slate' },
+    { value: 'Repairs', label: '🔧 Repairs', badge: 'Damage', badgeTone: 'rose' },
+    { value: 'Roommate', label: '👥 Roommate', badge: 'Shared', badgeTone: 'purple' },
+    { value: 'Balance Adjustment', label: '⚖️ Arrears Adjust', badge: 'Ledger', badgeTone: 'amber' },
+    { value: 'Credit', label: '🎁 Credit (Deduct)', badge: 'Credit', badgeTone: 'emerald' },
+];
+
+export default function PaymentModal({ isOpen, onClose, tenants, locationId, onPaymentRecorded, initialMethod }: PaymentModalProps) {
     const [selectedTenantId, setSelectedTenantId] = useState<number | null>(null);
     const [tenantArrearData, setTenantArrearData] = useState<any>(null);
     const [tenantPenalty, setTenantPenalty] = useState<{ total_penalty: number; penalty_days: number; penalty_dates: string[]; daily_rate?: number } | null>(null);
@@ -95,6 +157,16 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
 
     const effectiveRent = selectedTenant?.monthly_rent || 0;
     const monthOptions = useMemo(() => getMonthOptions(), []);
+    const monthSelectOptions: AuroraSelectOption[] = useMemo(() => {
+        const now = new Date();
+        const cur = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        return monthOptions.map((o) => ({
+            value: o.value,
+            label: o.label.replace(' (Advance / Prepay)', ''),
+            badge: o.value === cur ? 'CURRENT' : o.value > cur ? 'ADVANCE' : 'PAST',
+            badgeTone: o.value === cur ? 'blue' : o.value > cur ? 'emerald' : 'amber',
+        }));
+    }, [monthOptions]);
 
     const rentArrearsBalance = useMemo(() => {
         if (tenantArrearData && typeof tenantArrearData.totalDue === 'number') {
@@ -194,7 +266,7 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
         },
     });
 
-    // Reset modal state on open - ensure Cash is always default
+    // Reset modal state on open - respect optional initialMethod (default Cash)
     useEffect(() => {
         if (isOpen) {
             setSelectedTenantId(null);
@@ -202,7 +274,7 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
             setTenantPenalty(null);
             setPrepaymentStatus(null);
             setSelectedMonths(new Set());
-            setPaymentMethod('Cash');
+            setPaymentMethod(initialMethod || 'Cash');
             setAmount('');
             setMpesaReceipt('');
             setMpesaPhone('');
@@ -215,7 +287,7 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
             loadCallbacks();
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen]);
+    }, [isOpen, initialMethod]);
 
     // Fetch arrears & billing history when tenant changes
     useEffect(() => {
@@ -398,91 +470,112 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
     }
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/60 backdrop-blur-sm animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#071b45]/60 backdrop-blur-md animate-fadeIn">
         <div
-            className="bg-white rounded-3xl shadow-2xl border border-slate-200/90 w-full overflow-hidden flex flex-col font-sans max-h-[92vh] max-w-[580px] animate-scaleUp"
+            className="bg-white rounded-[28px] shadow-[0_24px_75px_rgba(7,27,69,0.45)] border-2 border-white w-full overflow-hidden flex flex-col font-sans max-h-[92vh] max-w-[660px] animate-scaleUp"
         >
-            {/* ── 1. Header (Compact rounded gradient banner) ── */}
+            {/* ── 1. Radiant Executive Aurora Header ── */}
             <div
-                className="px-5 py-3.5 border-b border-indigo-500/20 flex items-center justify-between flex-shrink-0 text-white"
+                className="relative overflow-hidden px-6 py-4 flex items-center justify-between flex-shrink-0 text-white"
                 style={{
-                    background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 50%, #7c3aed 100%)',
+                    background: 'linear-gradient(125deg, #071b45 0%, #1d4ed8 48%, #059669 100%)',
                 }}
             >
-                <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center text-lg shadow-inner">
-                        💰
+                <div className="absolute -right-8 -top-10 w-36 h-36 rounded-full bg-emerald-400/20 blur-2xl pointer-events-none" />
+                <div className="absolute left-1/3 -bottom-10 w-36 h-36 rounded-full bg-cyan-300/15 blur-2xl pointer-events-none" />
+
+                <div className="relative flex items-center gap-3">
+                    <div
+                        className="w-11 h-11 rounded-2xl flex items-center justify-center text-white shadow-lg border border-white/25"
+                        style={{ background: 'linear-gradient(135deg, #10b981 0%, #06b6d4 100%)' }}
+                    >
+                        <LuWallet size={21} />
                     </div>
                     <div>
-                        <h2 className="text-base font-black text-white leading-tight">
-                            Record Rent Payment
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <h2 className="text-base sm:text-lg font-black text-white leading-tight tracking-tight">
+                                Record Rent Payment
                             </h2>
-                            <p className="text-[11px] text-indigo-100 font-medium">
-                                FIFO arrears-first automated allocation
-                            </p>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-white/20 text-emerald-100 border border-white/25 backdrop-blur-sm">
+                                <LuSparkles size={10} className="text-emerald-300" /> FIFO Auto-Allocate
+                            </span>
                         </div>
+                        <p className="text-[11px] text-cyan-100 font-semibold mt-0.5">
+                            Arrears-first settlement engine with live KCB STK &amp; instant receipting
+                        </p>
                     </div>
-
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition active:scale-95"
-                        title="Close Modal"
-                    >
-                        <FiX size={16} />
-                    </button>
                 </div>
 
-                {/* ── 2. Scrollable Body ── */}
-                <div className="overflow-y-auto flex-1 px-5 py-4 space-y-4 bg-slate-50/50">
+                <button
+                    type="button"
+                    onClick={onClose}
+                    className="relative w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition active:scale-95 border border-white/20"
+                    title="Close Modal"
+                >
+                    <FiX size={16} />
+                </button>
+            </div>
+
+                {/* ── 2. Bright Executive Body ── */}
+                <div className="overflow-y-auto flex-1 px-5 sm:px-6 py-4 space-y-4 bg-gradient-to-b from-[#f4f8ff] via-white to-[#f2fdf9]">
 
                     {/* Section 1: Tenant Selector */}
-                    <div>
-                        <label className="text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1 flex items-center gap-1">
-                            <FiUser size={12} className="text-indigo-600" />
-                            <span>Select Tenant</span>
+                    <div className="rounded-2xl p-3.5 bg-white/95 border border-indigo-100 shadow-xs">
+                        <label className="text-[10.5px] font-black uppercase tracking-wider text-indigo-800 mb-1.5 flex items-center gap-1.5">
+                            <span className="w-5 h-5 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center">
+                                <FiUser size={11} />
+                            </span>
+                            <span>1. Select Tenant Folio</span>
                         </label>
                         <SearchableTenantSelector
                             tenants={tenants}
                             selectedTenantId={selectedTenantId}
                             onSelect={handleTenantSelect}
-                            placeholder="Search tenant by name or phone…"
+                            placeholder="Search tenant by name, phone, unit, or estate…"
                             selectedBalanceOverride={tenantArrearData ? totalTenantDebt : undefined}
                         />
 
                         {/* Selected Tenant Quick Folio Strip */}
                         {selectedTenant && (
-                            <div className="mt-2 rounded-xl p-2.5 bg-white border border-slate-200 shadow-xs">
-                                <div className="flex items-center justify-between text-xs gap-2">
-                                    <div className="min-w-0">
-                                        <p className="font-extrabold text-slate-900 truncate">
-                                            {selectedTenant.tenant_name}
-                                        </p>
-                                        <p className="text-[10px] text-slate-500">
-                                            Unit: <b className="text-indigo-700">{selectedTenant.arms_units?.unit_name || '—'}</b> · Rent: <b>{fmt(effectiveRent)}</b>
-                                        </p>
+                            <div className="mt-3 rounded-2xl p-3.5 bg-gradient-to-br from-[#eff6ff] via-white to-[#ecfdf5] border border-indigo-200/80 shadow-xs">
+                                <div className="flex items-center justify-between text-xs gap-2.5 flex-wrap sm:flex-nowrap">
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                        <div
+                                            className="w-10 h-10 rounded-2xl flex items-center justify-center text-sm font-black text-white shrink-0 shadow-sm"
+                                            style={{ background: 'linear-gradient(135deg, #4f46e5 0%, #059669 100%)' }}
+                                        >
+                                            {selectedTenant.tenant_name.charAt(0).toUpperCase()}
+                                        </div>
+                                        <div className="min-w-0">
+                                            <p className="text-sm font-black text-slate-900 truncate">
+                                                {selectedTenant.tenant_name}
+                                            </p>
+                                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                                                Unit <b className="text-indigo-700">{selectedTenant.arms_units?.unit_name || '—'}</b> · Rent <b className="text-emerald-700">{fmt(effectiveRent)}/mo</b>
+                                            </p>
+                                        </div>
                                     </div>
                                     <div className="text-right flex-shrink-0 flex items-center gap-1.5 flex-wrap justify-end">
                                         {penaltyAmount > 0 ? (
                                             <>
                                                 {rentArrearsBalance > 0 && (
-                                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                                                    <span className="text-[10.5px] font-bold px-2.5 py-1 rounded-full bg-amber-100/90 text-amber-900 border border-amber-300">
                                                         Rent: {fmt(rentArrearsBalance)}
                                                     </span>
                                                 )}
-                                                <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200">
-                                                    ⚡ 10% Penalty: +{fmt(penaltyAmount)}
+                                                <span className="text-[10.5px] font-black px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 border border-rose-300">
+                                                    ⚡ Penalty: +{fmt(penaltyAmount)}
                                                 </span>
-                                                <span className="text-[11px] font-black px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-300">
+                                                <span className="text-[11px] font-black px-2.5 py-1 rounded-full bg-emerald-600 text-white shadow-xs">
                                                     Total Due: {fmt(totalToPayWithPenalty)}
                                                 </span>
                                             </>
                                         ) : totalTenantDebt > 0 ? (
-                                            <span className="text-[11px] font-black px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200">
+                                            <span className="text-[11px] font-black px-2.5 py-1 rounded-full bg-rose-600 text-white shadow-xs">
                                                 Arrears: {fmt(totalTenantDebt)}
                                             </span>
                                         ) : (
-                                            <span className="text-[11px] font-black px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                            <span className="text-[11px] font-black px-2.5 py-1 rounded-full bg-emerald-600 text-white shadow-xs">
                                                 ✓ Up to Date
                                             </span>
                                         )}
@@ -494,7 +587,7 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                                     setAdjustTargetBalance(String(currentBaseForSet));
                                                 }
                                             }}
-                                            className="text-[10px] font-black px-2 py-0.5 rounded-md bg-amber-500 hover:bg-amber-600 text-white transition shadow-xs flex items-center gap-1 active:scale-95 cursor-pointer ml-1"
+                                            className="text-[10.5px] font-black px-3 py-1 rounded-full bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white transition shadow-sm flex items-center gap-1 active:scale-95 cursor-pointer"
                                             title="Update or add to this tenant's rent arrears"
                                         >
                                             <FiEdit3 size={11} />
@@ -505,19 +598,19 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
 
                                 {/* ── Advance Prepayment Highlight Banner (Shown if Tenant has Advance Rent) ── */}
                                 {prepaymentStatus?.hasAdvance && (
-                                    <div className="mt-2.5 p-2.5 rounded-xl bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-100/80 border-2 border-emerald-400/80 shadow-xs flex items-center justify-between flex-wrap gap-2">
-                                        <div className="flex items-center gap-2">
+                                    <div className="mt-2.5 p-3 rounded-2xl bg-gradient-to-r from-emerald-50 via-teal-50 to-cyan-50 border-2 border-emerald-400/80 shadow-xs flex items-center justify-between flex-wrap gap-2">
+                                        <div className="flex items-center gap-2.5">
                                             <span className="text-xl">💰</span>
                                             <div>
                                                 <div className="flex items-center gap-1.5 flex-wrap">
                                                     <span className="text-[11px] font-black text-emerald-950">
                                                         Prepayment Active:
                                                     </span>
-                                                    <span className="font-mono font-black text-emerald-700 bg-white px-2 py-0.2 rounded-md border border-emerald-300 text-xs">
+                                                    <span className="font-mono font-black text-emerald-700 bg-white px-2 py-0.5 rounded-lg border border-emerald-300 text-xs shadow-2xs">
                                                         +{fmt(prepaymentStatus.totalAdvance)}
                                                     </span>
                                                 </div>
-                                                <p className="text-[10px] text-emerald-800 font-semibold mt-0.5">
+                                                <p className="text-[10.5px] text-emerald-800 font-semibold mt-0.5">
                                                     {prepaymentStatus.isDecCovered
                                                         ? '✓ December 2026 rent is 100% fully covered'
                                                         : prepaymentStatus.decPaidAmount > 0
@@ -528,23 +621,23 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                                 </p>
                                             </div>
                                         </div>
-                                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-600 text-white shadow-2xs">
+                                        <span className="px-2.5 py-1 rounded-full text-[9.5px] font-black uppercase tracking-wider bg-emerald-600 text-white shadow-xs">
                                             {prepaymentStatus.isDecCovered ? 'Dec 2026 Covered' : 'Advance Active'}
                                         </span>
                                     </div>
                                 )}
 
                                 {/* 1-Click Quick Fill Chips */}
-                                <div className="flex items-center gap-1.5 mt-2 pt-1.5 border-t border-slate-100 flex-wrap">
-                                    <span className="text-[9px] font-black uppercase text-slate-400 flex items-center gap-0.5">
-                                        <FiZap size={10} className="text-amber-500" /> Quick:
+                                <div className="flex items-center gap-1.5 mt-2.5 pt-2.5 border-t border-indigo-100/80 flex-wrap">
+                                    <span className="text-[9.5px] font-black uppercase text-indigo-700 flex items-center gap-1 mr-0.5">
+                                        <FiZap size={11} className="text-amber-500" /> Quick Fill:
                                     </span>
                                     {penaltyAmount > 0 ? (
                                         <>
                                             <button
                                                 type="button"
                                                 onClick={() => setAmount(totalToPayWithPenalty.toString())}
-                                                className="px-2.5 py-0.5 rounded-md text-[10px] font-black bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-600 transition shadow-xs flex items-center gap-1"
+                                                className="px-3 py-1 rounded-full text-[10.5px] font-black bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white transition shadow-xs flex items-center gap-1"
                                                 title="Clear combined Rent and Late Penalties"
                                             >
                                                 <span>⚡ Clear Rent + Penalty ({fmt(totalToPayWithPenalty)})</span>
@@ -553,7 +646,7 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                                 <button
                                                     type="button"
                                                     onClick={() => setAmount(rentArrearsBalance.toString())}
-                                                    className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition"
+                                                    className="px-2.5 py-1 rounded-full text-[10.5px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 transition"
                                                 >
                                                     Rent Only ({fmt(rentArrearsBalance)})
                                                 </button>
@@ -561,7 +654,7 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                             <button
                                                 type="button"
                                                 onClick={() => setAmount(penaltyAmount.toString())}
-                                                className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition"
+                                                className="px-2.5 py-1 rounded-full text-[10.5px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 transition"
                                             >
                                                 Penalty Only ({fmt(penaltyAmount)})
                                             </button>
@@ -570,7 +663,7 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                         <button
                                             type="button"
                                             onClick={() => setAmount(totalTenantDebt.toString())}
-                                            className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition"
+                                            className="px-3 py-1 rounded-full text-[10.5px] font-black bg-gradient-to-r from-rose-600 to-amber-600 hover:from-rose-700 hover:to-amber-700 text-white transition shadow-xs"
                                         >
                                             Clear Debt ({fmt(totalTenantDebt)})
                                         </button>
@@ -579,7 +672,7 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                         <button
                                             type="button"
                                             onClick={() => setAmount(effectiveRent.toString())}
-                                            className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition"
+                                            className="px-2.5 py-1 rounded-full text-[10.5px] font-black bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-300 transition"
                                         >
                                             1 Mo. Rent ({fmt(effectiveRent)})
                                         </button>
@@ -594,7 +687,7 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                                 setPaymentMonth(nextM);
                                                 toast.success(`Selected ${nextM === '2027-01' ? 'January 2027' : 'December 2026'} Advance Rent (${fmt(effectiveRent)})`);
                                             }}
-                                            className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 transition flex items-center gap-1"
+                                            className="px-2.5 py-1 rounded-full text-[10.5px] font-black bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 transition flex items-center gap-1"
                                             title="Prepay next month in advance"
                                         >
                                             <span>📅 Prepay {prepaymentStatus?.isDecCovered ? 'Jan 2027' : 'Dec 2026'} ({fmt(effectiveRent)})</span>
@@ -602,37 +695,37 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                     )}
                                 </div>
 
-                                {/* ── Inline Arrears Update / Adjustment Panel ── */}
+                                {/* ── Inline Arrears Update / Adjustment Panel (AuroraSelect Edition) ── */}
                                 {showAdjustBalance && (
-                                    <div className="mt-2.5 p-3 rounded-2xl bg-gradient-to-br from-amber-50 via-orange-50 to-amber-100/70 border border-amber-300 shadow-sm animate-fadeIn">
-                                        <div className="flex items-center justify-between mb-2">
-                                            <span className="font-extrabold text-amber-950 flex items-center gap-1.5 text-xs">
-                                                <span>⚡ Update Rent Arrears</span>
-                                                <span className="text-[10px] bg-amber-200/80 text-amber-900 px-2 py-0.5 rounded-full font-bold">
+                                    <div className="mt-3 p-3.5 rounded-2xl bg-gradient-to-br from-amber-50 via-orange-50/80 to-yellow-50 border-2 border-amber-300 shadow-sm animate-fadeIn">
+                                        <div className="flex items-center justify-between mb-2.5">
+                                            <span className="font-black text-amber-950 flex items-center gap-1.5 text-xs">
+                                                <span>⚡ Adjust Arrears &amp; Bills</span>
+                                                <span className="text-[10px] bg-amber-200/90 text-amber-950 px-2.5 py-0.5 rounded-full font-extrabold">
                                                     Current {penaltyAmount > 0 ? 'Total Due' : 'Rent'}: {fmt(currentBaseForSet)}
                                                 </span>
                                             </span>
                                             <button
                                                 type="button"
                                                 onClick={() => setShowAdjustBalance(false)}
-                                                className="text-amber-800 hover:text-amber-950 text-xs font-bold px-1"
+                                                className="text-amber-800 hover:text-amber-950 text-xs font-black px-1.5 py-0.5 rounded-lg hover:bg-amber-200/60"
                                             >
                                                 ✕
                                             </button>
                                         </div>
 
                                         {/* Mode selector */}
-                                        <div className="flex rounded-xl bg-amber-200/60 p-0.5 mb-2.5">
+                                        <div className="flex rounded-xl bg-amber-200/70 p-1 mb-3 gap-1">
                                             <button
                                                 type="button"
                                                 onClick={() => setAdjustMode('add')}
-                                                className={`flex-1 py-1 rounded-lg text-[10px] font-black transition ${
+                                                className={`flex-1 py-1.5 rounded-lg text-[10.5px] font-black transition ${
                                                     adjustMode === 'add'
-                                                        ? 'bg-white text-amber-900 shadow-xs'
-                                                        : 'text-amber-800 hover:text-amber-950'
+                                                        ? 'bg-white text-amber-950 shadow-sm'
+                                                        : 'text-amber-900 hover:bg-white/40'
                                                 }`}
                                             >
-                                                ➕ Add / Deduct (+KES 200 or -KES 400)
+                                                ➕ Add / Deduct
                                             </button>
                                             <button
                                                 type="button"
@@ -640,10 +733,10 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                                     setAdjustMode('set');
                                                     if (!adjustTargetBalance) setAdjustTargetBalance(String(currentBaseForSet));
                                                 }}
-                                                className={`flex-1 py-1 rounded-lg text-[10px] font-black transition ${
+                                                className={`flex-1 py-1.5 rounded-lg text-[10.5px] font-black transition ${
                                                     adjustMode === 'set'
-                                                        ? 'bg-white text-amber-900 shadow-xs'
-                                                        : 'text-amber-800 hover:text-amber-950'
+                                                        ? 'bg-white text-amber-950 shadow-sm'
+                                                        : 'text-amber-900 hover:bg-white/40'
                                                 }`}
                                             >
                                                 🎯 Set Exact {penaltyAmount > 0 ? 'Total Due' : 'Balance'}
@@ -651,27 +744,25 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                         </div>
 
                                         {adjustMode === 'add' ? (
-                                            <div className="space-y-2">
-                                                <div className="grid grid-cols-2 gap-2">
+                                            <div className="space-y-2.5">
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                                     <div>
-                                                        <label className="text-[10px] font-bold text-amber-900 uppercase block">Category</label>
-                                                        <select
+                                                        <label className="text-[10px] font-black text-amber-950 uppercase block mb-1">
+                                                            Charge / Credit Category
+                                                        </label>
+                                                        <AuroraSelect
                                                             value={adjustCategory}
-                                                            onChange={(e) => setAdjustCategory(e.target.value)}
-                                                            className="w-full mt-0.5 px-2 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-bold text-slate-800"
-                                                        >
-                                                            <option value="Water">💧 Water Bill</option>
-                                                            <option value="Electricity">⚡ Electricity</option>
-                                                            <option value="Garbage">🗑️ Garbage</option>
-                                                            <option value="Repairs">🔧 Repairs</option>
-                                                            <option value="Roommate">👥 Roommate</option>
-                                                            <option value="Balance Adjustment">⚖️ Arrears Adjust</option>
-                                                            <option value="Credit">🎁 Credit (Deduct)</option>
-                                                        </select>
+                                                            onChange={(val) => setAdjustCategory(val)}
+                                                            options={ADJUST_CATEGORY_OPTIONS}
+                                                            searchable={false}
+                                                            accentColor="indigo"
+                                                            icon={<LuSlidersHorizontal size={12} />}
+                                                            iconBgClass="bg-amber-100 text-amber-800"
+                                                        />
                                                     </div>
                                                     <div>
-                                                        <label className="text-[10px] font-bold text-amber-900 uppercase block">
-                                                            Amount (KES) <span className="text-slate-500 font-normal">(- to deduct)</span>
+                                                        <label className="text-[10px] font-black text-amber-950 uppercase block mb-1">
+                                                            Amount (KES) <span className="text-slate-600 font-semibold">(- to deduct)</span>
                                                         </label>
                                                         <input
                                                             type="number"
@@ -679,22 +770,22 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                                             value={adjustAmount}
                                                             onChange={(e) => setAdjustAmount(e.target.value)}
                                                             placeholder="e.g. -400 or +200"
-                                                            className="w-full mt-0.5 px-2 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-black text-slate-900"
+                                                            className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400"
                                                         />
                                                     </div>
                                                 </div>
 
                                                 {/* Quick Chips */}
                                                 <div className="flex items-center gap-1 flex-wrap">
-                                                    <span className="text-[9px] font-bold text-amber-800">Quick:</span>
+                                                    <span className="text-[9.5px] font-black text-amber-900 mr-0.5">Quick:</span>
                                                     {[-500, -200, 100, 200, 300, 500, 1000, 2000].map(amt => (
                                                         <button
                                                             key={amt}
                                                             type="button"
                                                             onClick={() => setAdjustAmount(String(amt))}
-                                                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition border ${
+                                                            className={`px-2 py-0.5 rounded-full text-[10px] font-black transition border ${
                                                                 adjustAmount === String(amt)
-                                                                    ? 'bg-amber-600 text-white border-amber-700'
+                                                                    ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
                                                                     : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
                                                             }`}
                                                         >
@@ -855,42 +946,49 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                         </div>
                     )}
 
-                    {/* Section 3: Amount & Month (2 Columns) */}
-                    <div className="grid grid-cols-2 gap-3">
-                        <div>
-                            <label className="text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1 flex items-center gap-1">
-                                <FiDollarSign size={12} className="text-emerald-600" />
-                                <span>Amount (KES)</span>
-                            </label>
-                            <div className="relative">
-                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400">
-                                    KES
-                                </span>
-                                <input
-                                    type="number"
-                                    min="1"
-                                    value={amount}
-                                    onChange={e => setAmount(e.target.value)}
-                                    placeholder="e.g. 15000"
-                                    className="w-full pl-11 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-extrabold text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 transition"
+                    {/* Section 3: Amount & Month (Bright Aurora Deck) */}
+                    <div className="rounded-2xl p-3.5 bg-gradient-to-br from-white via-emerald-50/40 to-indigo-50/40 border border-emerald-200/80 shadow-xs">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label className="text-[10.5px] font-black uppercase tracking-wider text-emerald-800 mb-1.5 flex items-center gap-1.5">
+                                    <span className="w-5 h-5 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                                        <LuDollarSign size={11} />
+                                    </span>
+                                    <span>Amount Paid (KES) *</span>
+                                </label>
+                                <div className="relative">
+                                    <span className="absolute left-3 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                                        KES
+                                    </span>
+                                    <input
+                                        type="number"
+                                        min="1"
+                                        value={amount}
+                                        onChange={e => setAmount(e.target.value)}
+                                        placeholder="e.g. 15000"
+                                        className="w-full pl-14 pr-3 py-2.5 bg-white border border-emerald-200 rounded-2xl text-base font-black text-slate-900 focus:outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100/80 transition"
+                                    />
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="text-[10.5px] font-black uppercase tracking-wider text-indigo-800 mb-1.5 flex items-center gap-1.5">
+                                    <span className="w-5 h-5 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center">
+                                        <LuCalendar size={11} />
+                                    </span>
+                                    <span>Allocation Month *</span>
+                                </label>
+                                <AuroraSelect
+                                    value={paymentMonth}
+                                    onChange={(val) => setPaymentMonth(val)}
+                                    options={monthSelectOptions}
+                                    placeholder="Select billing month…"
+                                    searchPlaceholder="Search month…"
+                                    accentColor="emerald"
+                                    icon={<LuCalendar size={13} />}
+                                    iconBgClass="bg-indigo-100 text-indigo-700"
                                 />
                             </div>
-                        </div>
-
-                        <div>
-                            <label className="text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1 flex items-center gap-1">
-                                <FiCalendar size={12} className="text-indigo-600" />
-                                <span>Payment Month</span>
-                            </label>
-                            <select
-                                value={paymentMonth}
-                                onChange={e => setPaymentMonth(e.target.value)}
-                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 transition cursor-pointer"
-                            >
-                                {monthOptions.map(o => (
-                                    <option key={o.value} value={o.value}>{o.label}</option>
-                                ))}
-                            </select>
                         </div>
                     </div>
 
@@ -905,13 +1003,15 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                         />
                     )}
 
-                    {/* Section 5: Payment Method Pills */}
-                    <div>
-                        <label className="text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1 flex items-center gap-1">
-                            <FiCreditCard size={12} className="text-indigo-600" />
-                            <span>Payment Method</span>
+                    {/* Section 5: Radiant Payment Method Tiles */}
+                    <div className="rounded-2xl p-3.5 bg-white/95 border border-indigo-100 shadow-xs">
+                        <label className="text-[10.5px] font-black uppercase tracking-wider text-indigo-800 mb-2 flex items-center gap-1.5">
+                            <span className="w-5 h-5 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center">
+                                <FiCreditCard size={11} />
+                            </span>
+                            <span>Settlement Method</span>
                         </label>
-                        <div className="grid grid-cols-3 gap-1.5">
+                        <div className="grid grid-cols-3 gap-2">
                             {PAYMENT_METHODS.map(m => {
                                 const isActive = paymentMethod === m.key;
                                 return (
@@ -919,14 +1019,20 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                         key={m.key}
                                         type="button"
                                         onClick={() => setPaymentMethod(m.key)}
-                                        className={`flex items-center justify-center gap-1.5 px-2 py-2 rounded-xl text-xs font-bold transition-all border ${
+                                        className={`relative flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-2xl text-xs font-black transition-all border ${
                                             isActive
-                                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                                                : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+                                                ? `text-white border-transparent shadow-md ${m.ring} scale-[1.02]`
+                                                : `bg-white hover:bg-slate-50 text-slate-700 ${m.border}`
                                         }`}
+                                        style={isActive ? { background: m.activeBg } : undefined}
                                     >
-                                        <span>{m.icon}</span>
+                                        <span className="text-sm">{m.icon}</span>
                                         <span>{m.label}</span>
+                                        {isActive && (
+                                            <span className="w-4 h-4 rounded-full bg-white/25 text-white flex items-center justify-center">
+                                                <LuCheck size={10} />
+                                            </span>
+                                        )}
                                     </button>
                                 );
                             })}
@@ -1059,28 +1165,49 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                     </div>
                 </div>
 
-                {/* ── 3. Footer ── */}
-                <div className="px-5 py-3 bg-white border-t border-slate-100 flex items-center justify-between gap-3 flex-shrink-0">
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-50 transition"
-                    >
-                        Cancel
-                    </button>
+                {/* ── 3. Luminous Executive Footer ── */}
+                <div className="px-6 py-3.5 bg-gradient-to-r from-[#f8faff] via-white to-[#f0fdf9] border-t border-indigo-100 flex items-center justify-between gap-3 flex-shrink-0">
+                    <div className="flex items-center gap-3">
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="px-4 py-2 rounded-full text-xs font-black text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-100 transition shadow-2xs"
+                        >
+                            Cancel
+                        </button>
+                        {selectedTenant && numAmount > 0 && (
+                            <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+                                <span>After Pay:</span>
+                                <span
+                                    className={`px-2 py-0.5 rounded-full font-black ${
+                                        totalToPayWithPenalty - numAmount <= 0
+                                            ? 'bg-emerald-100 text-emerald-800'
+                                            : 'bg-amber-100 text-amber-900'
+                                    }`}
+                                >
+                                    {totalToPayWithPenalty - numAmount <= 0
+                                        ? `✓ Cleared${numAmount > totalToPayWithPenalty ? ` (+${fmt(numAmount - totalToPayWithPenalty)} Adv)` : ''}`
+                                        : `${fmt(totalToPayWithPenalty - numAmount)} left`}
+                                </span>
+                            </div>
+                        )}
+                    </div>
 
                     <button
                         type="button"
                         onClick={handleSubmit}
                         disabled={submitting || !selectedTenantId || !amount || parseFloat(amount) <= 0}
-                        className="flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-black transition-all shadow-sm active:scale-98"
+                        className="flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-black transition-all shadow-md active:scale-95"
                         style={{
                             background: (submitting || !selectedTenantId || !amount || parseFloat(amount) <= 0)
                                 ? '#e2e8f0'
-                                : 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
+                                : 'linear-gradient(95deg, #071b45 0%, #4f46e5 45%, #059669 100%)',
                             color: (submitting || !selectedTenantId || !amount || parseFloat(amount) <= 0)
                                 ? '#94a3b8'
                                 : 'white',
+                            boxShadow: (submitting || !selectedTenantId || !amount || parseFloat(amount) <= 0)
+                                ? undefined
+                                : '0 8px 20px rgba(5, 150, 105, 0.35)',
                             cursor: (submitting || !selectedTenantId || !amount || parseFloat(amount) <= 0)
                                 ? 'not-allowed'
                                 : 'pointer',
@@ -1093,7 +1220,7 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                             </>
                         ) : (
                             <>
-                                <FiCheck size={14} />
+                                <LuCheck size={14} />
                                 <span>
                                     Record Payment {numAmount > 0 ? `(${fmt(numAmount)})` : ''}
                                 </span>

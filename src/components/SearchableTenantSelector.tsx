@@ -1,7 +1,9 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { FiSearch, FiX, FiChevronDown, FiAlertTriangle } from 'react-icons/fi';
+import { LuCheck, LuSparkles } from 'react-icons/lu';
 import { getActivePenaltiesMap } from '@/lib/supabase';
 
 /**
@@ -91,6 +93,12 @@ export default function SearchableTenantSelector({
     const [query, setQuery] = useState('');
     const [open, setOpen] = useState(false);
     const [highlightIndex, setHighlightIndex] = useState(0);
+    const [coords, setCoords] = useState<{ top: number; left: number; width: number; openUp: boolean }>({
+        top: 0,
+        left: 0,
+        width: 360,
+        openUp: false,
+    });
     const [internalPenalties, setInternalPenalties] = useState<Record<number, { penalty_days: number; total_penalty: number }>>({});
 
     useEffect(() => {
@@ -104,6 +112,7 @@ export default function SearchableTenantSelector({
     const inputRef = useRef<HTMLInputElement>(null);
     const listRef = useRef<HTMLUListElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
+    const menuRef = useRef<HTMLDivElement>(null);
 
     const selectedTenant = tenants.find(t => t.tenant_id === selectedTenantId) ?? null;
     const filtered = filterTenants(tenants, query, activePenalties);
@@ -111,10 +120,40 @@ export default function SearchableTenantSelector({
     // Reset highlight when filtered list changes
     useEffect(() => { setHighlightIndex(0); }, [query]);
 
-    // Close dropdown when clicking outside
+    const updateCoords = useCallback(() => {
+        if (!containerRef.current) return;
+        const rect = containerRef.current.getBoundingClientRect();
+        const menuHeight = 330;
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const openUp = spaceBelow < menuHeight && rect.top > menuHeight;
+        setCoords({
+            top: openUp ? rect.top - 6 : rect.bottom + 6,
+            left: rect.left,
+            width: Math.max(rect.width, 280),
+            openUp,
+        });
+    }, []);
+
+    useEffect(() => {
+        if (!open) return;
+        updateCoords();
+        window.addEventListener('resize', updateCoords);
+        window.addEventListener('scroll', updateCoords, true);
+        return () => {
+            window.removeEventListener('resize', updateCoords);
+            window.removeEventListener('scroll', updateCoords, true);
+        };
+    }, [open, updateCoords]);
+
+    // Close dropdown when clicking outside trigger AND portaled menu
     useEffect(() => {
         const handler = (e: MouseEvent) => {
-            if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+            const target = e.target as Node;
+            if (
+                containerRef.current &&
+                !containerRef.current.contains(target) &&
+                (!menuRef.current || !menuRef.current.contains(target))
+            ) {
                 setOpen(false);
             }
         };
@@ -169,36 +208,49 @@ export default function SearchableTenantSelector({
 
     return (
         <div ref={containerRef} className="relative w-full">
-            {/* Input */}
+            {/* Aurora Input Field */}
             <div
-                className="flex items-center gap-2 w-full px-3 py-2.5 bg-white border rounded-xl transition-all cursor-text"
-                style={{
-                    borderColor: open ? '#6366f1' : '#e2e8f0',
-                    boxShadow: open ? '0 0 0 3px rgba(99,102,241,0.12)' : undefined,
+                className={`flex items-center gap-2.5 w-full px-3.5 py-2.5 rounded-2xl border transition-all cursor-text shadow-xs ${
+                    open
+                        ? 'bg-white border-indigo-500 ring-4 ring-indigo-100/80'
+                        : 'bg-white/95 border-indigo-200/80 hover:border-indigo-400'
+                }`}
+                onClick={() => {
+                    if (!disabled) {
+                        setOpen(true);
+                        setTimeout(() => inputRef.current?.focus(), 0);
+                    }
                 }}
-                onClick={() => { if (!disabled) { setOpen(true); inputRef.current?.focus(); } }}
             >
-                <FiSearch size={15} className="text-gray-400 flex-shrink-0" />
+                <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-indigo-600 to-emerald-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+                    <FiSearch size={13} />
+                </div>
 
                 {selectedTenant && !open ? (
                     /* Show selected tenant chip when closed */
                     <div className="flex-1 flex items-center gap-2 min-w-0">
-                        <span className="text-sm font-semibold text-gray-900 truncate">
+                        <span className="text-sm font-black text-slate-900 truncate">
                             {selectedTenant.tenant_name}
                         </span>
-                        <span className="text-[11px] text-gray-400 truncate hidden sm:block">
+                        <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-2 py-0.5 rounded-lg truncate hidden sm:inline-flex">
                             {selectedTenant.arms_units?.unit_name || '—'} · {selectedTenant.arms_locations?.location_name || '—'}
                         </span>
                         {(() => {
                             const chipBalance = selectedBalanceOverride !== undefined ? selectedBalanceOverride : selectedTenant.balance;
                             return chipBalance > 0 ? (
-                                <span className="flex-shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700">
+                                <span className="flex-shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-700 border border-rose-200">
                                     <FiAlertTriangle size={9} /> {fmt(chipBalance)}
                                 </span>
-                            ) : null;
+                            ) : (
+                                <span className="flex-shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-700 border border-emerald-200">
+                                    <LuCheck size={10} /> Clear
+                                </span>
+                            );
                         })()}
                         {selectedTenant.is_on_vacation && (
-                            <span className="flex-shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-lg bg-amber-100 text-amber-700">🏖️ Vacation</span>
+                            <span className="flex-shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-lg bg-amber-100 text-amber-800 border border-amber-200">
+                                🏖️ Vacation
+                            </span>
                         )}
                     </div>
                 ) : (
@@ -209,9 +261,9 @@ export default function SearchableTenantSelector({
                         onChange={e => { setQuery(e.target.value); setOpen(true); }}
                         onFocus={() => setOpen(true)}
                         onKeyDown={handleKeyDown}
-                        placeholder={selectedTenant ? selectedTenant.tenant_name : placeholder}
+                        placeholder={selectedTenant ? `${selectedTenant.tenant_name} — type to switch…` : placeholder}
                         disabled={disabled}
-                        className="flex-1 bg-transparent text-sm text-gray-700 placeholder-gray-400 outline-none min-w-0"
+                        className="flex-1 bg-transparent text-sm font-semibold text-slate-800 placeholder-slate-400 outline-none min-w-0"
                         autoComplete="off"
                     />
                 )}
@@ -221,39 +273,81 @@ export default function SearchableTenantSelector({
                         <button
                             type="button"
                             onClick={e => { e.stopPropagation(); clearSelection(); }}
-                            className="p-1 rounded-lg text-gray-300 hover:text-red-500 hover:bg-red-50 transition"
+                            className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
                             title="Clear selection"
                         >
                             <FiX size={13} />
                         </button>
                     )}
-                    <FiChevronDown
-                        size={14}
-                        className="text-gray-400 transition-transform"
-                        style={{ transform: open ? 'rotate(180deg)' : 'rotate(0deg)' }}
-                    />
+                    <div className="w-6 h-6 rounded-lg bg-slate-100 flex items-center justify-center">
+                        <FiChevronDown
+                            size={14}
+                            className="text-slate-500 transition-transform"
+                            style={{ transform: open ? 'rotate(180deg)' : 'rotate(0deg)' }}
+                        />
+                    </div>
                 </div>
             </div>
 
-            {/* Dropdown */}
-            {open && (
+            {/* Portaled Aurora Dropdown */}
+            {open && typeof document !== 'undefined' && createPortal(
                 <div
-                    className="absolute z-50 w-full mt-1.5 bg-white border border-gray-200 rounded-2xl shadow-xl overflow-hidden"
-                    style={{ maxHeight: 320 }}
+                    ref={menuRef}
+                    className="fixed z-[99999] bg-white/98 backdrop-blur-xl border-2 border-indigo-200 rounded-2xl shadow-[0_20px_50px_rgba(7,27,69,0.22)] overflow-hidden font-sans"
+                    style={{
+                        top: coords.top,
+                        left: coords.left,
+                        width: coords.width,
+                        transform: coords.openUp ? 'translateY(-100%)' : undefined,
+                        maxHeight: 330,
+                    }}
                 >
-                    {/* Search input inside dropdown when a tenant is already selected */}
+                    {/* Top Gradient Header & Quick Filter */}
+                    <div className="px-3.5 py-2.5 bg-gradient-to-r from-[#071b45] via-indigo-700 to-emerald-600 text-white flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider">
+                            <LuSparkles size={11} className="text-emerald-300" />
+                            <span>{filtered.length} Tenant{filtered.length !== 1 ? 's' : ''} Matching</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                            <button
+                                type="button"
+                                onClick={() => setQuery('arrears')}
+                                className="px-2 py-0.5 rounded-full text-[9.5px] font-black bg-white/15 hover:bg-white/25 transition"
+                            >
+                                Debt Only
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setQuery('penalty')}
+                                className="px-2 py-0.5 rounded-full text-[9.5px] font-black bg-rose-500/80 hover:bg-rose-500 transition"
+                            >
+                                Penalties
+                            </button>
+                            {query && (
+                                <button
+                                    type="button"
+                                    onClick={() => setQuery('')}
+                                    className="px-2 py-0.5 rounded-full text-[9.5px] font-black bg-emerald-500 hover:bg-emerald-400 transition"
+                                >
+                                    Reset
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Sticky Search input inside dropdown when tenant is selected */}
                     {selectedTenant && (
-                        <div className="px-3 pt-3 pb-2 border-b border-gray-100">
-                            <div className="flex items-center gap-2 px-3 py-2 bg-gray-50 rounded-xl">
-                                <FiSearch size={13} className="text-gray-400" />
+                        <div className="px-3 py-2 bg-indigo-50/50 border-b border-indigo-100">
+                            <div className="flex items-center gap-2 px-3 py-1.5 bg-white border border-indigo-200 rounded-xl">
+                                <FiSearch size={13} className="text-indigo-500" />
                                 <input
                                     ref={inputRef}
                                     type="text"
                                     value={query}
                                     onChange={e => setQuery(e.target.value)}
                                     onKeyDown={handleKeyDown}
-                                    placeholder="Search by name or phone…"
-                                    className="flex-1 bg-transparent text-sm text-gray-700 placeholder-gray-400 outline-none"
+                                    placeholder="Search by name, phone, room, estate…"
+                                    className="flex-1 bg-transparent text-xs font-semibold text-slate-800 placeholder-slate-400 outline-none"
                                     autoFocus
                                     autoComplete="off"
                                 />
@@ -261,37 +355,25 @@ export default function SearchableTenantSelector({
                         </div>
                     )}
 
-                    {/* Count */}
-                    <div className="px-4 py-2 border-b border-gray-50 flex items-center justify-between">
-                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                            {filtered.length} tenant{filtered.length !== 1 ? 's' : ''}
-                        </span>
-                        {query && (
-                            <button
-                                type="button"
-                                onClick={() => setQuery('')}
-                                className="text-[10px] text-indigo-500 hover:text-indigo-700 font-semibold"
-                            >
-                                Clear search
-                            </button>
-                        )}
-                    </div>
-
                     {/* List */}
                     <ul
                         ref={listRef}
-                        className="overflow-y-auto"
-                        style={{ maxHeight: 240 }}
+                        className="overflow-y-auto divide-y divide-slate-100"
+                        style={{ maxHeight: 245 }}
                         role="listbox"
                     >
                         {filtered.length === 0 ? (
-                            <li className="px-4 py-6 text-center text-sm text-gray-400">
+                            <li className="px-4 py-8 text-center text-sm text-slate-400">
                                 <span className="text-2xl block mb-1">🔍</span>
-                                No tenants match "{query}"
+                                No tenants match &quot;{query}&quot;
                             </li>
                         ) : filtered.map((t, i) => {
                             const isSelected = t.tenant_id === selectedTenantId;
                             const isHighlighted = i === highlightIndex;
+                            const pen = activePenalties[t.tenant_id] || (t.total_penalty ? { penalty_days: t.penalty_days || 0, total_penalty: t.total_penalty } : null);
+                            const hasPenalty = Boolean(pen && pen.total_penalty > 0);
+                            const totalCombined = (t.balance || 0) + (pen?.total_penalty || 0);
+
                             return (
                                 <li
                                     key={t.tenant_id}
@@ -299,22 +381,23 @@ export default function SearchableTenantSelector({
                                     aria-selected={isSelected}
                                     onMouseEnter={() => setHighlightIndex(i)}
                                     onClick={() => selectTenant(t)}
-                                    className="px-4 py-3 cursor-pointer transition-colors flex items-center gap-3"
-                                    style={{
-                                        background: isSelected
-                                            ? '#eef2ff'
+                                    className={`px-3.5 py-2.5 cursor-pointer transition-colors flex items-center gap-3 ${
+                                        isSelected
+                                            ? 'bg-gradient-to-r from-indigo-50 via-blue-50/70 to-emerald-50/60 border-l-4 border-l-indigo-600'
                                             : isHighlighted
-                                                ? '#f8fafc'
-                                                : 'white',
-                                        borderLeft: isSelected ? '3px solid #6366f1' : '3px solid transparent',
-                                    }}
+                                            ? 'bg-slate-50 border-l-4 border-l-indigo-300'
+                                            : 'bg-white border-l-4 border-l-transparent'
+                                    }`}
                                 >
-                                    {/* Avatar */}
+                                    {/* Radiant Initial Avatar */}
                                     <div
-                                        className="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-extrabold flex-shrink-0"
+                                        className="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-black text-white flex-shrink-0 shadow-xs"
                                         style={{
-                                            background: isSelected ? '#eef2ff' : '#f1f5f9',
-                                            color: isSelected ? '#6366f1' : '#64748b',
+                                            background: isSelected
+                                                ? 'linear-gradient(135deg, #4f46e5 0%, #059669 100%)'
+                                                : hasPenalty
+                                                ? 'linear-gradient(135deg, #e11d48 0%, #f59e0b 100%)'
+                                                : 'linear-gradient(135deg, #2563eb 0%, #06b6d4 100%)',
                                         }}
                                     >
                                         {t.tenant_name.charAt(0).toUpperCase()}
@@ -322,62 +405,58 @@ export default function SearchableTenantSelector({
 
                                     {/* Info */}
                                     <div className="flex-1 min-w-0">
-                                        {(() => {
-                                            const pen = activePenalties[t.tenant_id] || (t.total_penalty ? { penalty_days: t.penalty_days || 0, total_penalty: t.total_penalty } : null);
-                                            const hasPenalty = pen && pen.total_penalty > 0;
-                                            const totalCombined = (t.balance || 0) + (pen?.total_penalty || 0);
-
-                                            return (
-                                                <div className="flex items-center gap-1.5 flex-wrap">
-                                                    <span className="text-sm font-semibold text-gray-900 truncate">
-                                                        {t.tenant_name}
-                                                    </span>
-                                                    {t.is_on_vacation && (
-                                                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-lg bg-amber-100 text-amber-700 flex-shrink-0">
-                                                            🏖️ Vacation
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="text-xs sm:text-sm font-black text-slate-900 truncate">
+                                                {t.tenant_name}
+                                            </span>
+                                            {t.is_on_vacation && (
+                                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-lg bg-amber-100 text-amber-800 border border-amber-200 flex-shrink-0">
+                                                    🏖️ Vacation
+                                                </span>
+                                            )}
+                                            {hasPenalty && pen ? (
+                                                <>
+                                                    {t.balance > 0 && (
+                                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 flex-shrink-0">
+                                                            <FiAlertTriangle size={9} />
+                                                            {fmt(t.balance)} rent
                                                         </span>
                                                     )}
-                                                    {/* Arrears & Penalty badges */}
-                                                    {hasPenalty ? (
-                                                        <>
-                                                            {t.balance > 0 && (
-                                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 flex-shrink-0">
-                                                                    <FiAlertTriangle size={9} />
-                                                                    {fmt(t.balance)} rent
-                                                                </span>
-                                                            )}
-                                                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-200 flex-shrink-0">
-                                                                ⚡ {pen.penalty_days}d +{fmt(pen.total_penalty)}
-                                                            </span>
-                                                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-300 flex-shrink-0">
-                                                                Total: {fmt(totalCombined)}
-                                                            </span>
-                                                        </>
-                                                    ) : (
-                                                        t.balance > 0 && (
-                                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700 flex-shrink-0">
-                                                                <FiAlertTriangle size={9} />
-                                                                {fmt(t.balance)} arrears
-                                                            </span>
-                                                        )
-                                                    )}
-                                                </div>
-                                            );
-                                        })()}
-                                        <p className="text-[11px] text-gray-400 truncate mt-0.5">
-                                            {t.arms_units?.unit_name || '—'} · {t.arms_locations?.location_name || '—'}
+                                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-200 flex-shrink-0">
+                                                        ⚡ {pen.penalty_days}d +{fmt(pen.total_penalty)}
+                                                    </span>
+                                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-300 flex-shrink-0">
+                                                        Total: {fmt(totalCombined)}
+                                                    </span>
+                                                </>
+                                            ) : t.balance > 0 ? (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-200 flex-shrink-0">
+                                                    <FiAlertTriangle size={9} />
+                                                    {fmt(t.balance)} arrears
+                                                </span>
+                                            ) : (
+                                                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200 flex-shrink-0">
+                                                    ✓ Up to Date
+                                                </span>
+                                            )}
+                                        </div>
+                                        <p className="text-[11px] font-medium text-slate-500 truncate mt-0.5">
+                                            <span className="font-bold text-indigo-700">{t.arms_units?.unit_name || '—'}</span> · {t.arms_locations?.location_name || '—'}
                                             {t.phone ? ` · ${t.phone}` : ''}
                                         </p>
                                     </div>
 
                                     {isSelected && (
-                                        <span className="text-indigo-500 flex-shrink-0 text-xs font-bold">✓</span>
+                                        <span className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center flex-shrink-0 shadow-xs">
+                                            <LuCheck size={12} />
+                                        </span>
                                     )}
                                 </li>
                             );
                         })}
                     </ul>
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     );

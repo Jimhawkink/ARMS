@@ -35,6 +35,27 @@ export interface UnitExportRow {
     description: string;
 }
 
+export interface PaymentExportRow {
+    no: number;
+    dateLabel: string;
+    timeLabel: string;
+    tenantName: string;
+    phone: string;
+    locationName: string;
+    unitName: string;
+    periodLabel: string;
+    amount: number;
+    arrearsPaid: number;
+    currentRentPaid: number;
+    prepaymentLabel: string;
+    remainingDebt: number;
+    penaltyAmount: number;
+    finalDebt: number;
+    methodLabel: string;
+    receiptCode: string;
+    recordedBy: string;
+}
+
 const DEFAULT_ORG_NAME = 'ARMS — APARTMENT & RENTAL MANAGEMENT SYSTEM';
 
 function resolveOrg(org?: OrgProfileMeta) {
@@ -558,7 +579,7 @@ function renderPortfolioPdfWindow(params: {
     .kpi strong { display: block; font-size: 14px; font-weight: 900; color: #0f172a; margin-top: 3px; }
     table { width: 100%; border-collapse: collapse; font-size: 10.5px; border: 1px solid #cbd5e1; }
     .b-dark { background: #0f172a; color: #fff; } .b-purple { background: #5b21b6; color: #fff; }
-    .b-blue { background: #1d4ed8; color: #fff; } .b-rose { background: #9f1239; color: #fff; }
+    .b-blue { background: #1d4ed8; color: #fff; } .b-emerald { background: #047857; color: #fff; } .b-rose { background: #9f1239; color: #fff; }
     thead tr.band th { padding: 7px 8px; font-size: 9px; font-weight: 900; text-transform: uppercase; border: 1px solid rgba(255,255,255,0.2); }
     thead tr.cols th { background: #f1f5f9; color: #1e293b; padding: 8px; font-size: 9.5px; font-weight: 800; text-transform: uppercase; border: 1px solid #cbd5e1; }
     tbody td { padding: 7px 8px; border: 1px solid #e2e8f0; }
@@ -741,6 +762,316 @@ export function exportUnitsToPDF(
           <td class="text-right">KES ${sumDeposit.toLocaleString()}</td>
           <td class="text-center">${tillsCount} Tills</td>
           <td class="text-center">${occupied} Occ</td>
+        </tr>`,
+    });
+}
+
+/**
+ * Generates an Ultra-Premium Payments & FIFO Settlement (.xlsx) workbook with Organization Header,
+ * KPI summary banner, auto-fitted columns, generous row heights, and grand totals row.
+ */
+export async function exportPaymentsToExcel(
+    rows: PaymentExportRow[],
+    reportTitle = 'Rent Collections & FIFO Reconciliation Ledger',
+    generatedBy = 'ARMS Admin',
+    orgProfile?: OrgProfileMeta
+) {
+    const org = resolveOrg(orgProfile);
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook();
+    wb.creator = org.companyName;
+    wb.created = new Date();
+
+    const ws = wb.addWorksheet('Payments Ledger', {
+        pageSetup: {
+            orientation: 'landscape',
+            fitToPage: true,
+            fitToWidth: 1,
+            fitToHeight: 0,
+            margins: { left: 0.35, right: 0.35, top: 0.55, bottom: 0.55, header: 0.25, footer: 0.25 },
+        },
+        views: [{ state: 'frozen', xSplit: 0, ySplit: 7 }],
+    });
+
+    const COLS: Array<{
+        key: keyof PaymentExportRow;
+        header: string;
+        minWidth: number;
+        headerArgb: string;
+        type: 'center' | 'text' | 'currency';
+    }> = [
+        { key: 'no', header: '#', minWidth: 6, headerArgb: 'FF0F172A', type: 'center' },
+        { key: 'dateLabel', header: 'Date', minWidth: 13, headerArgb: 'FF0F172A', type: 'center' },
+        { key: 'timeLabel', header: 'Time', minWidth: 12, headerArgb: 'FF0F172A', type: 'center' },
+        { key: 'tenantName', header: 'Tenant Name', minWidth: 26, headerArgb: 'FF5B21B6', type: 'text' },
+        { key: 'phone', header: 'Phone', minWidth: 15, headerArgb: 'FF5B21B6', type: 'center' },
+        { key: 'locationName', header: 'Estate / Location', minWidth: 20, headerArgb: 'FF1D4ED8', type: 'text' },
+        { key: 'unitName', header: 'Unit / Room', minWidth: 14, headerArgb: 'FF1D4ED8', type: 'center' },
+        { key: 'periodLabel', header: 'Billing Period', minWidth: 16, headerArgb: 'FF1D4ED8', type: 'center' },
+        { key: 'amount', header: 'Total Paid', minWidth: 18, headerArgb: 'FF047857', type: 'currency' },
+        { key: 'arrearsPaid', header: 'Arrears Cleared', minWidth: 18, headerArgb: 'FFC2410C', type: 'currency' },
+        { key: 'currentRentPaid', header: 'Current Rent', minWidth: 18, headerArgb: 'FF0369A1', type: 'currency' },
+        { key: 'prepaymentLabel', header: 'Advance / Credit', minWidth: 20, headerArgb: 'FF0F766E', type: 'center' },
+        { key: 'remainingDebt', header: 'Rem. Rent Debt', minWidth: 17, headerArgb: 'FF9F1239', type: 'currency' },
+        { key: 'penaltyAmount', header: 'Late Penalty', minWidth: 16, headerArgb: 'FF9F1239', type: 'currency' },
+        { key: 'finalDebt', header: 'Final Balance', minWidth: 17, headerArgb: 'FFB45309', type: 'currency' },
+        { key: 'methodLabel', header: 'Channel', minWidth: 16, headerArgb: 'FF047857', type: 'center' },
+        { key: 'receiptCode', header: 'Receipt / Ref', minWidth: 18, headerArgb: 'FF334155', type: 'center' },
+        { key: 'recordedBy', header: 'Recorded By', minWidth: 18, headerArgb: 'FF334155', type: 'text' },
+    ];
+
+    const lastCol = colLetter(COLS.length); // R
+    const computedWidths = COLS.map((c) => Math.max(c.minWidth, c.header.length + 4));
+
+    ws.mergeCells(`A1:${lastCol}1`);
+    ws.getRow(1).height = 50;
+    const c1 = ws.getCell('A1');
+    c1.value = org.companyName.toUpperCase();
+    c1.font = { name: 'Calibri', size: 20, bold: true, color: { argb: 'FFFFFFFF' } };
+    c1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF071B45' } };
+    c1.alignment = { horizontal: 'center', vertical: 'middle' };
+    c1.border = medBorder('FF071B45');
+
+    ws.mergeCells(`A2:${lastCol}2`);
+    ws.getRow(2).height = 26;
+    const c2 = ws.getCell('A2');
+    c2.value = org.subline;
+    c2.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FFE0F2FE' } };
+    c2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1D4ED8' } };
+    c2.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    ws.mergeCells(`A3:${lastCol}3`);
+    ws.getRow(3).height = 30;
+    const c3 = ws.getCell('A3');
+    c3.value = reportTitle.toUpperCase();
+    c3.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+    c3.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF059669' } };
+    c3.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    ws.mergeCells('A4:I4');
+    ws.mergeCells(`J4:${lastCol}4`);
+    ws.getRow(4).height = 24;
+    const metaFill = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFEFF6FF' } };
+    const metaFont = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1E3A8A' } };
+    const m1 = ws.getCell('A4');
+    m1.value = `Generated: ${new Date().toLocaleString('en-KE', { dateStyle: 'full', timeStyle: 'short' })}`;
+    m1.font = metaFont;
+    m1.fill = metaFill;
+    m1.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+    m1.border = thinBorder('FFBFDBFE');
+
+    const m2 = ws.getCell('J4');
+    m2.value = `Prepared By: ${generatedBy}   |   Payments in Scope: ${rows.length}`;
+    m2.font = metaFont;
+    m2.fill = metaFill;
+    m2.alignment = { horizontal: 'right', vertical: 'middle', indent: 1 };
+    m2.border = thinBorder('FFBFDBFE');
+
+    const sumPaid = rows.reduce((s, r) => s + r.amount, 0);
+    const sumArrears = rows.reduce((s, r) => s + r.arrearsPaid, 0);
+    const sumCurrent = rows.reduce((s, r) => s + r.currentRentPaid, 0);
+    const sumKcb = rows
+        .filter((r) => r.methodLabel.toLowerCase().includes('kcb') || r.methodLabel.toLowerCase().includes('stk'))
+        .reduce((s, r) => s + r.amount, 0);
+
+    ws.getRow(5).height = 30;
+    [
+        { range: 'A5:E5', label: `RECORDS: ${rows.length} | TOTAL COLLECTED: KES ${sumPaid.toLocaleString()}`, bg: 'FFD1FAE5', fg: 'FF065F46', bd: 'FF6EE7B7' },
+        { range: 'F5:I5', label: `CURRENT RENT: KES ${sumCurrent.toLocaleString()}`, bg: 'FFDBEAFE', fg: 'FF1E40AF', bd: 'FF93C5FD' },
+        { range: 'J5:M5', label: `ARREARS CLEARED: KES ${sumArrears.toLocaleString()}`, bg: 'FFFFEDD5', fg: 'FF9A3412', bd: 'FFFDBA74' },
+        { range: `N5:${lastCol}5`, label: `KCB DIGITAL STK: KES ${sumKcb.toLocaleString()}`, bg: 'FFEDE9FE', fg: 'FF5B21B6', bd: 'FFC4B5FD' },
+    ].forEach((b) => {
+        ws.mergeCells(b.range);
+        const cell = ws.getCell(b.range.split(':')[0]);
+        cell.value = b.label;
+        cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: b.fg } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: b.bg } };
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+        cell.border = thinBorder(b.bd);
+    });
+
+    ws.getRow(6).height = 10;
+
+    const headRow = ws.getRow(7);
+    headRow.height = 34;
+    COLS.forEach((col, i) => {
+        const cell = headRow.getCell(i + 1);
+        cell.value = col.header.toUpperCase();
+        cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: col.headerArgb } };
+        cell.alignment = {
+            horizontal: col.type === 'currency' ? 'right' : col.type === 'center' ? 'center' : 'left',
+            vertical: 'middle',
+            wrapText: true,
+        };
+        cell.border = {
+            top: { style: 'medium', color: { argb: 'FF071B45' } },
+            left: { style: 'thin', color: { argb: 'FF475569' } },
+            bottom: { style: 'medium', color: { argb: 'FF071B45' } },
+            right: { style: 'thin', color: { argb: 'FF475569' } },
+        };
+    });
+
+    rows.forEach((r, idx) => {
+        const row = ws.getRow(8 + idx);
+        row.height = 28;
+        const baseBg = idx % 2 === 1 ? 'FFF8FAFF' : 'FFFFFFFF';
+
+        COLS.forEach((col, cIdx) => {
+            const cell = row.getCell(cIdx + 1);
+            const val = r[col.key];
+            cell.value = col.type === 'currency' ? Number(val || 0) : (val || '—');
+
+            const strLen = col.type === 'currency'
+                ? `KES ${Number(val || 0).toLocaleString()}`.length
+                : String(cell.value).length;
+            computedWidths[cIdx] = Math.max(computedWidths[cIdx], Math.min(44, strLen + 4));
+
+            if (col.type === 'currency') {
+                cell.numFmt = '"KES "#,##0';
+                cell.alignment = { horizontal: 'right', vertical: 'middle' };
+            } else if (col.type === 'center') {
+                cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            } else {
+                cell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+            }
+
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: baseBg } };
+            cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF1E293B' }, bold: col.key === 'tenantName' };
+
+            if (col.key === 'amount') {
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFECFDF5' } };
+                cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF047857' } };
+            } else if (col.key === 'arrearsPaid' && Number(val) > 0) {
+                cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFC2410C' } };
+            } else if (col.key === 'currentRentPaid' && Number(val) > 0) {
+                cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1D4ED8' } };
+            } else if (col.key === 'finalDebt') {
+                const owe = Number(val) || 0;
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: owe > 0 ? 'FFFFF1F2' : 'FFECFDF5' } };
+                cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: owe > 0 ? 'FFBE123C' : 'FF047857' } };
+            } else if (col.key === 'receiptCode') {
+                cell.font = { name: 'Consolas', size: 9.5, bold: true, color: { argb: 'FF334155' } };
+            }
+
+            cell.border = thinBorder('FFE2E8F0');
+        });
+    });
+
+    const tIdx = 8 + rows.length;
+    const tRow = ws.getRow(tIdx);
+    tRow.height = 32;
+    const totMap: Partial<Record<keyof PaymentExportRow, number | string>> = {
+        tenantName: `GRAND TOTALS (${rows.length} PAYMENTS)`,
+        amount: sumPaid,
+        arrearsPaid: sumArrears,
+        currentRentPaid: sumCurrent,
+    };
+
+    COLS.forEach((col, cIdx) => {
+        const cell = tRow.getCell(cIdx + 1);
+        const val = totMap[col.key] ?? '';
+        cell.value = val;
+        if (col.type === 'currency' && typeof val === 'number') cell.numFmt = '"KES "#,##0';
+        cell.alignment = {
+            horizontal: col.type === 'currency' ? 'right' : col.key === 'tenantName' ? 'left' : 'center',
+            vertical: 'middle',
+            indent: col.key === 'tenantName' ? 1 : 0,
+        };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E1B4B' } };
+        cell.font = {
+            name: 'Calibri',
+            size: 10.5,
+            bold: true,
+            color: { argb: col.key === 'amount' ? 'FFA7F3D0' : 'FFFFFFFF' },
+        };
+        cell.border = medBorder('FF071B45');
+    });
+
+    COLS.forEach((_, i) => {
+        ws.getColumn(i + 1).width = computedWidths[i];
+    });
+    ws.autoFilter = { from: { row: 7, column: 1 }, to: { row: 7 + Math.max(rows.length, 1), column: COLS.length } };
+    await downloadWorkbook(wb, 'ARMS_Payments_Ledger');
+}
+
+/**
+ * Opens an A4 Landscape print-ready Payments & FIFO Settlement PDF with Organization Header.
+ */
+export function exportPaymentsToPDF(
+    rows: PaymentExportRow[],
+    reportTitle = 'Rent Collections & FIFO Reconciliation Ledger',
+    generatedBy = 'ARMS Admin',
+    orgProfile?: OrgProfileMeta
+) {
+    const org = resolveOrg(orgProfile);
+    const sumPaid = rows.reduce((s, r) => s + r.amount, 0);
+    const sumArrears = rows.reduce((s, r) => s + r.arrearsPaid, 0);
+    const sumCurrent = rows.reduce((s, r) => s + r.currentRentPaid, 0);
+    const sumKcb = rows
+        .filter((r) => r.methodLabel.toLowerCase().includes('kcb') || r.methodLabel.toLowerCase().includes('stk'))
+        .reduce((s, r) => s + r.amount, 0);
+
+    renderPortfolioPdfWindow({
+        org,
+        reportTitle,
+        generatedBy,
+        recordCountLabel: `${rows.length} Payments`,
+        kpis: [
+            { label: 'Records in Scope', value: `${rows.length} Txns`, tone: 'blue' },
+            { label: 'Total Collected', value: `KES ${sumPaid.toLocaleString()}`, tone: 'emerald' },
+            { label: 'Current Rent', value: `KES ${sumCurrent.toLocaleString()}`, tone: 'purple' },
+            { label: 'Arrears Cleared', value: `KES ${sumArrears.toLocaleString()}`, tone: 'amber' },
+            { label: 'KCB STK Digital', value: `KES ${sumKcb.toLocaleString()}`, tone: 'rose' },
+        ],
+        bandHeaders: [
+            { label: 'Timestamp & Tenant Folio', colSpan: 3, cls: 'b-dark', align: 'left' },
+            { label: 'Estate, Unit & Period', colSpan: 3, cls: 'b-blue', align: 'center' },
+            { label: 'FIFO Settlement (KES)', colSpan: 4, cls: 'b-emerald', align: 'center' },
+            { label: 'Balance, Channel & Audit', colSpan: 4, cls: 'b-rose', align: 'center' },
+        ],
+        colHeaders: [
+            { label: '#', align: 'center' },
+            { label: 'Date / Time', align: 'left' },
+            { label: 'Tenant', align: 'left' },
+            { label: 'Estate / Unit', align: 'left' },
+            { label: 'Period', align: 'center' },
+            { label: 'Prepay', align: 'center' },
+            { label: 'Total Paid', align: 'right' },
+            { label: 'Arrears Paid', align: 'right' },
+            { label: 'Current Rent', align: 'right' },
+            { label: 'Penalty', align: 'right' },
+            { label: 'Final Debt', align: 'right' },
+            { label: 'Channel', align: 'center' },
+            { label: 'Receipt / Ref', align: 'center' },
+            { label: 'By', align: 'left' },
+        ],
+        bodyRowsHtml: rows
+            .map(
+                (r) => `<tr>
+          <td class="text-center">${r.no}</td>
+          <td class="text-left">${escapeHtml(r.dateLabel)} <span style="color:#64748b;font-size:9px">${escapeHtml(r.timeLabel)}</span></td>
+          <td class="text-left" style="font-weight:800">${escapeHtml(r.tenantName)}<div style="font-size:8.5px;color:#64748b">${escapeHtml(r.phone || '—')}</div></td>
+          <td class="text-left">${escapeHtml(r.locationName)} <span style="color:#4338ca;font-weight:700">(${escapeHtml(r.unitName)})</span></td>
+          <td class="text-center" style="font-weight:700">${escapeHtml(r.periodLabel)}</td>
+          <td class="text-center" style="font-size:9px;color:#0f766e">${escapeHtml(r.prepaymentLabel || '—')}</td>
+          <td class="text-right" style="color:#047857;font-weight:900">KES ${r.amount.toLocaleString()}</td>
+          <td class="text-right" style="color:#c2410c;font-weight:700">${r.arrearsPaid > 0 ? `KES ${r.arrearsPaid.toLocaleString()}` : '—'}</td>
+          <td class="text-right" style="color:#1d4ed8;font-weight:700">${r.currentRentPaid > 0 ? `KES ${r.currentRentPaid.toLocaleString()}` : '—'}</td>
+          <td class="text-right" style="color:${r.penaltyAmount > 0 ? '#be123c' : '#64748b'}">${r.penaltyAmount > 0 ? `KES ${r.penaltyAmount.toLocaleString()}` : '—'}</td>
+          <td class="text-right" style="color:${r.finalDebt > 0 ? '#be123c' : '#047857'};font-weight:800">${r.finalDebt > 0 ? `KES ${r.finalDebt.toLocaleString()}` : 'Settled'}</td>
+          <td class="text-center" style="font-weight:700">${escapeHtml(r.methodLabel)}</td>
+          <td class="text-center" style="font-family:monospace;font-weight:700">${escapeHtml(r.receiptCode || '—')}</td>
+          <td class="text-left" style="font-size:9px">${escapeHtml(r.recordedBy || '—')}</td>
+        </tr>`
+            )
+            .join(''),
+        totalsRowHtml: `<tr>
+          <td colspan="6" class="text-right">LEDGER TOTALS (${rows.length} PAYMENTS):</td>
+          <td class="text-right" style="color:#a7f3d0">KES ${sumPaid.toLocaleString()}</td>
+          <td class="text-right" style="color:#fed7aa">KES ${sumArrears.toLocaleString()}</td>
+          <td class="text-right" style="color:#bfdbfe">KES ${sumCurrent.toLocaleString()}</td>
+          <td colspan="5" class="text-center">KCB STK Digital: KES ${sumKcb.toLocaleString()}</td>
         </tr>`,
     });
 }
