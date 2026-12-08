@@ -405,6 +405,9 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                 : paymentMethod === 'mpesa_callback' ? 'M-Pesa'
                 : paymentMethod;
 
+            const excessForPenalties = Math.max(0, Math.round((parsedAmount - rentArrearsBalance) * 100) / 100);
+            const appliedPenaltyCleared = Math.min(excessForPenalties, penaltyAmount);
+
             const result = await recordPayment({
                 tenant_id: selectedTenantId,
                 amount: parsedAmount,
@@ -412,13 +415,12 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                 mpesa_receipt: mpesaReceipt || undefined,
                 mpesa_phone: mpesaPhone || undefined,
                 reference_no: referenceNo || undefined,
-                notes: `[Month: ${paymentMonth}] [Time: ${timeStr}] ${penaltyAmount > 0 ? `[PenaltyCleared:${Math.min(parsedAmount, penaltyAmount)}]` : ''} ${notes || ''}`.trim(),
+                notes: `[Month: ${paymentMonth}] [Time: ${timeStr}] ${appliedPenaltyCleared > 0 ? `[PenaltyCleared:${appliedPenaltyCleared}]` : ''} ${notes || ''}`.trim(),
                 recorded_by: user.name || 'Admin',
                 location_id: tenant.location_id,
             });
 
             // Only mark active penalties as Paid if payment EXCEEDED rent arrears and covered penalties
-            const excessForPenalties = Math.max(0, Math.round((parsedAmount - rentArrearsBalance) * 100) / 100);
             if (penaltyAmount > 0 && excessForPenalties > 0) {
                 await markPenaltiesPaid(selectedTenantId, undefined, excessForPenalties).catch(() => {});
             }

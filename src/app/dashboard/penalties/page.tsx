@@ -48,7 +48,7 @@ export default function PenaltiesPage() {
     // Filters
     const [filterMonth, setFilterMonth] = useState(currentMonth());
     const [filterLocation, setFilterLocation] = useState('');
-    const [statusTab, setStatusTab] = useState<'all' | 'penalized' | 'waived'>('all');
+    const [statusTab, setStatusTab] = useState<'all' | 'penalized' | 'paid' | 'waived'>('all');
     const [search, setSearch] = useState('');
     const [sortBy, setSortBy] = useState<'due_desc' | 'penalty_desc' | 'name_asc'>('due_desc');
 
@@ -263,6 +263,8 @@ export default function PenaltiesPage() {
 
         if (statusTab === 'penalized') {
             list = list.filter(t => t.penalty_days > 0);
+        } else if (statusTab === 'paid') {
+            list = list.filter(t => t.paid_amount > 0);
         } else if (statusTab === 'waived') {
             list = list.filter(t => t.waived_amount > 0);
         }
@@ -343,6 +345,14 @@ export default function PenaltiesPage() {
         toast.success('Downloaded CSV!');
     };
 
+    const filterMonthShort = useMemo(() => {
+        try {
+            return new Date(filterMonth + '-01').toLocaleDateString('en-KE', { month: 'short' });
+        } catch {
+            return filterMonth;
+        }
+    }, [filterMonth]);
+
     const today = new Date();
     const dayOfMonth = today.getDate();
 
@@ -402,8 +412,8 @@ export default function PenaltiesPage() {
                     { label: 'Penalized Tenants', value: summary.total_tenants_penalized.toLocaleString(), icon: FiAlertTriangle, color: '#ef4444', bg: '#fef2f2', sub: 'Uncleared past 5th' },
                     { label: 'Policy Status', value: `10% Flat Fee`, icon: FiClock, color: '#f59e0b', bg: '#fffbeb', sub: 'Since 6th of month' },
                     { label: 'Total Penalties', value: fmt(summary.total_penalty_accrued), icon: FiZap, color: '#c2410c', bg: '#fff7ed', sub: '@ 10% of Rent' },
-                    { label: 'Unpaid Rent (Nov)', value: fmt(summary.total_rent_owed), icon: FiDollarSign, color: '#2563eb', bg: '#eff6ff', sub: 'Base rent balance' },
-                    { label: 'Rent + Penalty', value: fmt(summary.grand_total_due), icon: FiTrendingUp, color: '#059669', bg: '#f0fdf4', sub: 'Nov total due' },
+                    { label: `Unpaid Rent (${filterMonthShort})`, value: fmt(summary.total_rent_owed), icon: FiDollarSign, color: '#2563eb', bg: '#eff6ff', sub: 'Base rent balance' },
+                    { label: 'Rent + Penalty', value: fmt(summary.grand_total_due), icon: FiTrendingUp, color: '#059669', bg: '#f0fdf4', sub: `${filterMonthShort} total due` },
                     { label: 'Total Debt (All-Time)', value: fmt(summary.total_debt_accrued || totals.overall_arrears), icon: FiShield, color: '#9333ea', bg: '#faf5ff', sub: 'Cumulative + Penalties' },
                 ].map((card, i) => (
                     <div key={i} className="bg-white rounded-2xl p-4 border border-gray-100 shadow-2xs hover:shadow-xs transition-all relative overflow-hidden"
@@ -446,6 +456,16 @@ export default function PenaltiesPage() {
                         <span className={`px-1.5 py-0.2 rounded-full text-[9px] ${statusTab === 'penalized' ? 'bg-white/20' : 'bg-red-100 text-red-700'}`}>
                             {summary.total_tenants_penalized}
                         </span>
+                    </button>
+                    <button
+                        onClick={() => { setStatusTab('paid'); setPage(1); }}
+                        className={`px-3 py-1 text-[11px] font-bold rounded-lg transition ${
+                            statusTab === 'paid'
+                                ? 'bg-emerald-600 text-white shadow-2xs'
+                                : 'text-gray-500 hover:text-gray-900'
+                        }`}
+                    >
+                        Paid
                     </button>
                     <button
                         onClick={() => { setStatusTab('waived'); setPage(1); }}
@@ -665,8 +685,18 @@ export default function PenaltiesPage() {
                                             {/* Status */}
                                             <td className="px-2.5 py-2 text-center whitespace-nowrap">
                                                 {hasPenalty ? (
-                                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-red-50 text-red-700 border border-red-200">
-                                                        Active Penalty
+                                                    t.paid_late_after_grace ? (
+                                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-amber-800 border border-amber-300" title="Rent paid on/after 6th — 10% late fee due">
+                                                            Paid Late (6th+) · Fee Due
+                                                        </span>
+                                                    ) : (
+                                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-red-50 text-red-700 border border-red-200">
+                                                            Active Penalty
+                                                        </span>
+                                                    )
+                                                ) : t.paid_amount > 0 ? (
+                                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                        Penalty Paid ({fmt(t.paid_amount)})
                                                     </span>
                                                 ) : t.waived_amount > 0 ? (
                                                     <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-gray-100 text-gray-600 border border-gray-200">
