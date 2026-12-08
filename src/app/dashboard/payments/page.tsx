@@ -406,14 +406,14 @@ export default function PaymentsPage() {
     const [page, setPage] = useState(1);
     const [perPage, setPerPage] = useState(10);
 
-    const loadData = useCallback(async (locId?: number | null) => {
-        setLoading(true);
+    const loadData = useCallback(async (locId?: number | null, forceRefresh = false, silent = false) => {
+        if (!silent) setLoading(true);
         topProgress.start();
         try {
             const [p, t, l, , k, penMap, settingsRows] = await Promise.all([
-                getPayments({ locationId: locId ?? undefined }),
-                getTenants(locId ?? undefined),
-                getLocations(),
+                getPayments({ locationId: locId ?? undefined }, forceRefresh),
+                getTenants(locId ?? undefined, forceRefresh),
+                getLocations(forceRefresh),
                 getMpesaTransactions(false),
                 getKcbStkRequests(30),
                 getActivePenaltiesMap(true),
@@ -468,7 +468,7 @@ export default function PaymentsPage() {
             toast.error('Failed to load payment records');
         } finally {
             topProgress.done();
-            setLoading(false);
+            if (!silent) setLoading(false);
         }
     }, []);
 
@@ -498,7 +498,7 @@ export default function PaymentsPage() {
             await deletePayment(deletingPayment.payment_id);
             toast.success('Payment deleted and tenant balance restored');
             setDeletingPayment(null);
-            loadData(locationId);
+            loadData(locationId, true, true);
         } catch (err: any) {
             toast.error(err.message || 'Delete failed');
         } finally {
@@ -533,7 +533,7 @@ export default function PaymentsPage() {
             });
             toast.success('Payment updated & billing balances recalculated via FIFO!');
             setEditingPayment(null);
-            loadData(locationId);
+            loadData(locationId, true, true);
         } catch (err: any) {
             toast.error(err.message || 'Update failed');
         } finally {
@@ -1595,7 +1595,7 @@ export default function PaymentsPage() {
                 tenants={tenants}
                 locationId={locationId}
                 initialMethod={payModalInitialMethod}
-                onPaymentRecorded={() => loadData(locationId)}
+                onPaymentRecorded={() => loadData(locationId, true, true)}
             />
 
             {/* ════════════════ ADD CHARGE / ARREARS ADJUSTMENT MODAL ════════════════ */}
@@ -1608,7 +1608,7 @@ export default function PaymentsPage() {
                     }}
                     tenants={tenants}
                     initialTenantId={addChargeTenantId}
-                    onSuccess={() => loadData(locationId)}
+                    onSuccess={() => loadData(locationId, true, true)}
                 />
             )}
 

@@ -122,7 +122,7 @@ export async function POST(req: NextRequest) {
             if (bBal <= 0) continue;
             const alloc = Math.min(remaining, bBal);
             const newPaid = Math.round(((bill.amount_paid || 0) + alloc) * 100) / 100;
-            const newBal = Math.max(0, Math.round((bill.rent_amount - newPaid) * 100) / 100);
+            const newBal = Math.max(0, Math.round((bBal - alloc) * 100) / 100);
             const newStatus = newBal <= 0 ? "Paid" : newPaid > 0 ? "Partial" : "Unpaid";
             const isArrear = bill.billing_month < currentMonth;
 

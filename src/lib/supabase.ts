@@ -574,6 +574,8 @@ export interface AddTenantChargeParams {
     month?: string;      // 'YYYY-MM'
     description?: string;
     recordedBy?: string;
+    mode?: 'add' | 'set';
+    targetBalance?: number;
 }
 
 export async function addTenantCharge({
@@ -582,9 +584,12 @@ export async function addTenantCharge({
     type,
     month,
     description = '',
-    recordedBy = 'Admin'
+    recordedBy = 'Admin',
+    mode = 'add',
+    targetBalance,
 }: AddTenantChargeParams): Promise<{ success: boolean; newBalance: number; billId?: number; message: string }> {
-    if (!tenantId || !amount || isNaN(amount) || amount === 0) {
+    const hasTarget = mode === 'set' && targetBalance !== undefined && !isNaN(targetBalance);
+    if (!tenantId || (!hasTarget && (!amount || isNaN(amount) || amount === 0))) {
         throw new Error('A valid tenant and non-zero amount are required.');
     }
 
@@ -593,13 +598,19 @@ export async function addTenantCharge({
         const res = await fetch('/api/billing/charge', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tenantId, amount, type, month, description, recordedBy }),
+            body: JSON.stringify({ tenantId, amount, type, month, description, recordedBy, mode, targetBalance }),
         });
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));
             throw new Error(err.error || 'Failed to apply charge');
         }
-        return await res.json();
+        const json = await res.json();
+        invalidateCache('unpaid');
+        invalidateCache('payments');
+        invalidateCache('tenants');
+        invalidateCache('billing');
+        invalidateCache('stats');
+        return json;
     }
 
     const chargeMonth = month || new Date().toISOString().slice(0, 7);
@@ -1852,6 +1863,11 @@ export async function recordPayment(payment: {
             throw new Error(err.error || 'Failed to record payment');
         }
         const data = await res.json();
+        invalidateCache('unpaid');
+        invalidateCache('payments');
+        invalidateCache('tenants');
+        invalidateCache('billing');
+        invalidateCache('stats');
         return data.payment ? { ...data.payment, arrearsPaid: data.arrearsPaid, currentRentPaid: data.currentRentPaid } : data;
     }
 
@@ -1931,7 +1947,7 @@ export async function recordPayment(payment: {
 
         const allocAmount = Math.min(remaining, billBalance);
         const newAmountPaid = Math.round(((bill.amount_paid || 0) + allocAmount) * 100) / 100;
-        const newBalance = Math.max(0, Math.round((bill.rent_amount - newAmountPaid) * 100) / 100);
+        const newBalance = Math.max(0, Math.round((billBalance - allocAmount) * 100) / 100);
         const newStatus: string = newBalance <= 0 ? 'Paid' : newAmountPaid > 0 ? 'Partial' : 'Unpaid';
         const isArrear = bill.billing_month < currentMonth;
 

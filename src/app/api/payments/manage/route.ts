@@ -32,14 +32,20 @@ async function replayTenantPaymentsFifo(
         .order("billing_date", { ascending: true });
     if (billsErr) throw billsErr;
 
-    const billStates = (allBills || []).map((b: any) => ({
-        billing_id: b.billing_id,
-        billing_month: b.billing_month,
-        rent_amount: Number(b.rent_amount) || 0,
-        amount_paid: 0,
-        balance: Math.max(0, Number(b.rent_amount) || 0),
-        status: (Number(b.rent_amount) || 0) <= 0 ? "Paid" : "Unpaid",
-    }));
+    const billStates = (allBills || []).map((b: any) => {
+        const hasAdjustTag = Boolean(b.notes && /\[(Water|Electricity|Garbage|Repairs|Roommate|Balance Adjustment|Credit|Charge|Other):/i.test(b.notes));
+        const effectiveTotal = hasAdjustTag
+            ? Math.max(0, Math.round(((Number(b.amount_paid) || 0) + (Number(b.balance) || 0)) * 100) / 100)
+            : Math.max(0, Math.round((Number(b.rent_amount) || 0) * 100) / 100);
+        return {
+            billing_id: b.billing_id,
+            billing_month: b.billing_month,
+            rent_amount: effectiveTotal,
+            amount_paid: 0,
+            balance: effectiveTotal,
+            status: effectiveTotal <= 0 ? "Paid" : "Unpaid",
+        };
+    });
 
     const { data: allPayments, error: pmtsErr } = await supabase
         .from("arms_payments")

@@ -208,11 +208,11 @@ export default function SearchableTenantSelector({
 
     return (
         <div ref={containerRef} className="relative w-full">
-            {/* Aurora Input Field */}
+            {/* Compact Aurora Input Field */}
             <div
-                className={`flex items-center gap-2.5 w-full px-3.5 py-2.5 rounded-2xl border transition-all cursor-text shadow-xs ${
+                className={`flex items-center gap-2 w-full px-2.5 py-1.5 rounded-xl border transition-all cursor-text shadow-2xs ${
                     open
-                        ? 'bg-white border-indigo-500 ring-4 ring-indigo-100/80'
+                        ? 'bg-white border-indigo-500 ring-2 ring-indigo-100/80'
                         : 'bg-white/95 border-indigo-200/80 hover:border-indigo-400'
                 }`}
                 onClick={() => {
@@ -222,34 +222,34 @@ export default function SearchableTenantSelector({
                     }
                 }}
             >
-                <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-indigo-600 to-emerald-500 text-white flex items-center justify-center shrink-0 shadow-xs">
-                    <FiSearch size={13} />
+                <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-indigo-600 to-emerald-500 text-white flex items-center justify-center shrink-0">
+                    <FiSearch size={12} />
                 </div>
 
                 {selectedTenant && !open ? (
                     /* Show selected tenant chip when closed */
-                    <div className="flex-1 flex items-center gap-2 min-w-0">
-                        <span className="text-sm font-black text-slate-900 truncate">
+                    <div className="flex-1 flex items-center gap-1.5 min-w-0">
+                        <span className="text-xs font-extrabold text-slate-900 truncate">
                             {selectedTenant.tenant_name}
                         </span>
-                        <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-2 py-0.5 rounded-lg truncate hidden sm:inline-flex">
+                        <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-1.5 py-0.5 rounded-md truncate hidden sm:inline-flex">
                             {selectedTenant.arms_units?.unit_name || '—'} · {selectedTenant.arms_locations?.location_name || '—'}
                         </span>
                         {(() => {
                             const chipBalance = selectedBalanceOverride !== undefined ? selectedBalanceOverride : selectedTenant.balance;
                             return chipBalance > 0 ? (
-                                <span className="flex-shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-700 border border-rose-200">
-                                    <FiAlertTriangle size={9} /> {fmt(chipBalance)}
+                                <span className="flex-shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-black bg-rose-100 text-rose-700 border border-rose-200">
+                                    <FiAlertTriangle size={8} /> {fmt(chipBalance)}
                                 </span>
                             ) : (
-                                <span className="flex-shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-700 border border-emerald-200">
-                                    <LuCheck size={10} /> Clear
+                                <span className="flex-shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9.5px] font-black bg-emerald-100 text-emerald-700 border border-emerald-200">
+                                    <LuCheck size={9} /> Clear
                                 </span>
                             );
                         })()}
                         {selectedTenant.is_on_vacation && (
-                            <span className="flex-shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-lg bg-amber-100 text-amber-800 border border-amber-200">
-                                🏖️ Vacation
+                            <span className="flex-shrink-0 text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200">
+                                🏖️ Vac
                             </span>
                         )}
                     </div>
@@ -263,7 +263,7 @@ export default function SearchableTenantSelector({
                         onKeyDown={handleKeyDown}
                         placeholder={selectedTenant ? `${selectedTenant.tenant_name} — type to switch…` : placeholder}
                         disabled={disabled}
-                        className="flex-1 bg-transparent text-sm font-semibold text-slate-800 placeholder-slate-400 outline-none min-w-0"
+                        className="flex-1 bg-transparent text-xs font-semibold text-slate-800 placeholder-slate-400 outline-none min-w-0"
                         autoComplete="off"
                     />
                 )}
@@ -273,15 +273,15 @@ export default function SearchableTenantSelector({
                         <button
                             type="button"
                             onClick={e => { e.stopPropagation(); clearSelection(); }}
-                            className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                            className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
                             title="Clear selection"
                         >
-                            <FiX size={13} />
+                            <FiX size={12} />
                         </button>
                     )}
-                    <div className="w-6 h-6 rounded-lg bg-slate-100 flex items-center justify-center">
+                    <div className="w-5 h-5 rounded-md bg-slate-100 flex items-center justify-center">
                         <FiChevronDown
-                            size={14}
+                            size={12}
                             className="text-slate-500 transition-transform"
                             style={{ transform: open ? 'rotate(180deg)' : 'rotate(0deg)' }}
                         />

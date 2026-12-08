@@ -1,10 +1,17 @@
 // ═══════════════════════════════════════════════════════════════
 // ARMS — Secure Server-Side Billing Charge / Arrears Update Route
 // POST /api/billing/charge
-// Uses supabaseAdmin (service_role) to bypass RLS safely
+// Uses supabaseAdmin (service_role) to bypass RLS safely.
+// Materializes virtual monthly bills first so adjustments & exact
+// balance overrides always reflect true accumulated arrears.
 // ═══════════════════════════════════════════════════════════════
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin as supabase } from "@/lib/supabase";
+import {
+    supabaseAdmin as supabase,
+    getTenantMonthlyRentForMonth,
+    getEffectiveRent,
+    isVacationMonth,
+} from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -17,24 +24,33 @@ export async function POST(req: NextRequest) {
             type,
             month,
             description = "",
-            recordedBy = "Admin",
+            mode = "add",
+            targetBalance,
         } = body;
 
         const tenantIdNum = Number(tenantId);
-        const amountNum = Number(amount);
+        let amountNum = Math.round(Number(amount) * 100) / 100;
+        const hasExplicitTarget =
+            mode === "set" && targetBalance !== undefined && targetBalance !== null && !isNaN(Number(targetBalance));
 
-        if (!tenantIdNum || isNaN(tenantIdNum) || !amountNum || isNaN(amountNum) || amountNum === 0) {
-            return NextResponse.json({ error: "A valid tenantId and non-zero amount are required." }, { status: 400 });
+        if (!tenantIdNum || isNaN(tenantIdNum)) {
+            return NextResponse.json({ error: "A valid tenantId is required." }, { status: 400 });
+        }
+        if (!hasExplicitTarget && (!amountNum || isNaN(amountNum) || amountNum === 0)) {
+            return NextResponse.json({ error: "A non-zero adjustment amount is required." }, { status: 400 });
         }
 
-        const chargeMonth = month || new Date().toISOString().slice(0, 7);
-        const cleanDesc = description.trim() || type || "Adjustment";
-        const adjTag = `[ADJUSTMENT: ${amountNum} | ${type || "Charge"}: ${cleanDesc} | ${chargeMonth}]`;
+        const nowLocal = new Date();
+        const currentMonth = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, "0")}`;
+        // Adjustments default to current or requested historical month (never accidentally into far-future months on deduct)
+        const chargeMonth =
+            month && month <= currentMonth ? month : amountNum > 0 && month ? month : currentMonth;
+        const cleanDesc = String(description || "").trim() || type || "Adjustment";
 
-        // 1. Fetch tenant
+        // 1. Fetch full tenant profile
         const { data: tenant, error: tErr } = await supabase
             .from("arms_tenants")
-            .select("tenant_id, tenant_name, unit_id, location_id, balance, notes, monthly_rent")
+            .select("*")
             .eq("tenant_id", tenantIdNum)
             .single();
 
@@ -42,18 +58,264 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: tErr?.message || "Tenant not found" }, { status: 404 });
         }
 
-        const prevBalance = Number(tenant.balance || 0);
-        const newBalance = Math.round((prevBalance + amountNum) * 100) / 100;
-        const existingNotes = tenant.notes ? tenant.notes.trim() : "";
+        // 2. Materialize any unbilled virtual months (earliestMonth .. currentMonth)
+        //    BEFORE writing the new adjustment so calculations match getAccumulatedArrearsForTenant.
+        const rawMoveIn = tenant.billing_start_month || tenant.move_in_date || tenant.created_at?.slice(0, 10);
+        const earliestMonth = rawMoveIn ? rawMoveIn.slice(0, 7) : currentMonth;
+
+        const { data: preExistingBills, error: preBillsErr } = await supabase
+            .from("arms_billing")
+            .select("*")
+            .eq("tenant_id", tenantIdNum)
+            .order("billing_date", { ascending: true });
+
+        if (preBillsErr) {
+            return NextResponse.json({ error: preBillsErr.message }, { status: 500 });
+        }
+
+        const existingMonths = new Set((preExistingBills || []).map((b: any) => b.billing_month));
+        const monthlyRent = Math.round((Number(tenant.monthly_rent) || 0) * 100) / 100;
+        const billsToCreate: any[] = [];
+
+        if (monthlyRent > 0) {
+            let [sy, sm] = earliestMonth.split("-").map(Number);
+            const [ey, em] = [nowLocal.getFullYear(), nowLocal.getMonth() + 1];
+
+            while (sy < ey || (sy === ey && sm <= em)) {
+                const curM = `${sy}-${String(sm).padStart(2, "0")}`;
+                if (!existingMonths.has(curM)) {
+                    const nominalRent = getTenantMonthlyRentForMonth(monthlyRent, tenant.notes, curM);
+                    const effectiveRent = getEffectiveRent(nominalRent, curM, tenant.is_on_vacation || false);
+                    if (effectiveRent > 0) {
+                        billsToCreate.push({
+                            tenant_id: tenant.tenant_id,
+                            unit_id: tenant.unit_id,
+                            location_id: tenant.location_id,
+                            billing_month: curM,
+                            billing_date: `${curM}-01`,
+                            due_date: `${curM}-05`,
+                            rent_amount: effectiveRent,
+                            amount_paid: 0,
+                            balance: effectiveRent,
+                            status: "Unpaid",
+                            notes: tenant.is_on_vacation && isVacationMonth(curM) ? "Vacation half-rent" : null,
+                            created_at: new Date().toISOString(),
+                            updated_at: new Date().toISOString(),
+                        });
+                    }
+                }
+                sm++;
+                if (sm > 12) {
+                    sm = 1;
+                    sy++;
+                }
+            }
+        }
+
+        if (billsToCreate.length > 0) {
+            const { error: insVirtualErr } = await supabase.from("arms_billing").insert(billsToCreate);
+            if (insVirtualErr) {
+                console.warn("[Billing Charge API] Virtual bill materialization error:", insVirtualErr.message);
+            }
+        }
+
+        // 3. Reconcile any unallocated payments (billing_id IS NULL or [Credit:...]) into materialized bills
+        //    so arms_billing matches getAccumulatedArrearsForTenant pesewa-for-pesewa.
+        const { data: tenantPmts } = await supabase
+            .from("arms_payments")
+            .select("payment_id, amount, billing_id, notes")
+            .eq("tenant_id", tenantIdNum)
+            .order("payment_date", { ascending: true });
+
+        const { data: allBillsRaw, error: fetchAllErr } = await supabase
+            .from("arms_billing")
+            .select("*")
+            .eq("tenant_id", tenantIdNum)
+            .order("billing_date", { ascending: true });
+
+        if (fetchAllErr) {
+            return NextResponse.json({ error: fetchAllErr.message }, { status: 500 });
+        }
+
+        const bills = (allBillsRaw || []).map((b: any) => ({ ...b }));
+        let remainingUnalloc = 0;
+        const pmtPatches: Array<{ payment_id: number; patch: Record<string, any> }> = [];
+        const firstRealBillId = bills.length > 0 ? bills[0].billing_id : null;
+
+        for (const p of tenantPmts || []) {
+            if (p.billing_id === null) {
+                const penMatch = p.notes?.match(/\[PenaltyCleared:(\d+(?:\.\d+)?)\]/i);
+                const pen = penMatch ? parseFloat(penMatch[1]) : 0;
+                const creditPart = Math.max(0, (Number(p.amount) || 0) - pen);
+                if (creditPart > 0) {
+                    remainingUnalloc = Math.round((remainingUnalloc + creditPart) * 100) / 100;
+                }
+                if (firstRealBillId !== null) {
+                    pmtPatches.push({ payment_id: p.payment_id, patch: { billing_id: firstRealBillId } });
+                }
+            } else if (p.notes && /\[Credit:(\d+(?:\.\d+)?)\]/i.test(p.notes)) {
+                const crMatch = p.notes.match(/\[Credit:(\d+(?:\.\d+)?)\]/i);
+                const crAmt = crMatch ? parseFloat(crMatch[1]) : 0;
+                if (crAmt > 0 && bills.some((b) => (Number(b.balance) || 0) > 0)) {
+                    remainingUnalloc = Math.round((remainingUnalloc + crAmt) * 100) / 100;
+                    pmtPatches.push({
+                        payment_id: p.payment_id,
+                        patch: { notes: p.notes.replace(/\[Credit:[^\]]+\]/g, "").trim() },
+                    });
+                }
+            }
+        }
+
+        const touchedBillIds = new Set<number>();
+        if (remainingUnalloc > 0) {
+            for (const b of bills) {
+                if (remainingUnalloc <= 0) break;
+                const curBal = Math.round((Number(b.balance) || 0) * 100) / 100;
+                if (curBal <= 0) continue;
+                const reduce = Math.min(curBal, remainingUnalloc);
+                b.balance = Math.round((curBal - reduce) * 100) / 100;
+                b.amount_paid = Math.round(((Number(b.amount_paid) || 0) + reduce) * 100) / 100;
+                b.status = b.balance <= 0 ? "Paid" : b.amount_paid > 0 ? "Partial" : "Unpaid";
+                remainingUnalloc = Math.round((remainingUnalloc - reduce) * 100) / 100;
+                touchedBillIds.add(b.billing_id);
+            }
+            if (pmtPatches.length > 0) {
+                await Promise.all(
+                    pmtPatches.map((pp) =>
+                        supabase.from("arms_payments").update(pp.patch).eq("payment_id", pp.payment_id)
+                    )
+                );
+            }
+        }
+
+        // 4. Determine exact adjustment delta from the live materialized DB bills
+        const currentMaterializedTotal = Math.round(
+            bills.reduce((s, b) => s + Math.max(0, Number(b.balance) || 0), 0) * 100
+        ) / 100;
+
+        if (hasExplicitTarget) {
+            const desiredRentBalance = Math.max(0, Math.round(Number(targetBalance) * 100) / 100);
+            amountNum = Math.round((desiredRentBalance - currentMaterializedTotal) * 100) / 100;
+        }
+
+        if (amountNum === 0) {
+            // Sync tenant balance cleanly in case it had drifted from bills
+            await supabase
+                .from("arms_tenants")
+                .update({ balance: currentMaterializedTotal, updated_at: new Date().toISOString() })
+                .eq("tenant_id", tenantIdNum);
+
+            return NextResponse.json({
+                success: true,
+                newBalance: currentMaterializedTotal,
+                message: `${tenant.tenant_name}'s balance synced to KES ${currentMaterializedTotal.toLocaleString()}.`,
+            });
+        }
+
+        // 5. Apply positive or negative adjustment across bills cleanly
+        let billId: number | undefined;
+        const noteTag = `[${type || "Charge"}: ${amountNum >= 0 ? "+" : ""}${amountNum} (${cleanDesc})]`;
+
+        if (amountNum > 0) {
+            // Add charge to target chargeMonth bill (keep rent_amount untouched for 10% late fee integrity)
+            const targetBill = bills.find((b) => b.billing_month === chargeMonth);
+            if (targetBill) {
+                const targetBillId = Number(targetBill.billing_id);
+                billId = targetBillId;
+                const prevPaid = Number(targetBill.amount_paid || 0);
+                const prevBal = Math.max(0, Number(targetBill.balance || 0));
+                targetBill.balance = Math.round((prevBal + amountNum) * 100) / 100;
+                targetBill.status = targetBill.balance <= 0 ? "Paid" : prevPaid > 0 ? "Partial" : "Unpaid";
+                targetBill.notes = targetBill.notes ? `${targetBill.notes} | ${noteTag}` : noteTag;
+                touchedBillIds.add(targetBillId);
+            } else {
+                const { data: newBill, error: bInsErr } = await supabase
+                    .from("arms_billing")
+                    .insert({
+                        tenant_id: tenant.tenant_id,
+                        unit_id: tenant.unit_id,
+                        location_id: tenant.location_id,
+                        billing_month: chargeMonth,
+                        billing_date: `${chargeMonth}-01`,
+                        due_date: `${chargeMonth}-05`,
+                        rent_amount: monthlyRent,
+                        amount_paid: 0,
+                        balance: amountNum,
+                        status: "Unpaid",
+                        notes: noteTag,
+                        created_at: new Date().toISOString(),
+                        updated_at: new Date().toISOString(),
+                    })
+                    .select("*")
+                    .single();
+                if (bInsErr) {
+                    console.warn("[Billing Charge API] Insert charge bill failed:", bInsErr.message);
+                } else if (newBill) {
+                    billId = newBill.billing_id;
+                    bills.push(newBill);
+                }
+            }
+        } else {
+            // Deduct/Credit across unpaid bills (target chargeMonth first if unpaid, then chronological FIFO)
+            let toDeduct = Math.abs(amountNum);
+            const orderedTargets = [
+                ...bills.filter((b) => b.billing_month === chargeMonth && (Number(b.balance) || 0) > 0),
+                ...bills.filter((b) => b.billing_month !== chargeMonth && (Number(b.balance) || 0) > 0),
+            ];
+
+            for (const b of orderedTargets) {
+                if (toDeduct <= 0) break;
+                const curBal = Math.round((Number(b.balance) || 0) * 100) / 100;
+                if (curBal <= 0) continue;
+
+                const reduce = Math.min(curBal, toDeduct);
+                b.balance = Math.round((curBal - reduce) * 100) / 100;
+                const curPaid = Number(b.amount_paid || 0);
+                b.status = b.balance <= 0 ? "Paid" : curPaid > 0 ? "Partial" : "Unpaid";
+                b.notes = b.notes ? `${b.notes} | ${noteTag}` : noteTag;
+                touchedBillIds.add(b.billing_id);
+                if (!billId) billId = b.billing_id;
+                toDeduct = Math.round((toDeduct - reduce) * 100) / 100;
+            }
+        }
+
+        // Persist all updated bill rows
+        const nowIso = new Date().toISOString();
+        if (touchedBillIds.size > 0) {
+            await Promise.all(
+                bills
+                    .filter((b) => touchedBillIds.has(b.billing_id))
+                    .map((b) =>
+                        supabase
+                            .from("arms_billing")
+                            .update({
+                                amount_paid: b.amount_paid,
+                                balance: b.balance,
+                                status: b.status,
+                                notes: b.notes,
+                                updated_at: nowIso,
+                            })
+                            .eq("billing_id", b.billing_id)
+                    )
+            );
+        }
+
+        // 6. Recompute true total tenant balance from the live bills
+        const trueNewBalance = Math.round(
+            bills.reduce((s, b) => s + Math.max(0, Number(b.balance) || 0), 0) * 100
+        ) / 100;
+
+        // Audit trail note on tenant row (preserving existing notes, adding month-scoped adjustment note)
+        const adjTag = `[ADJUSTMENT: ${amountNum} | ${type || "Charge"}: ${cleanDesc} | ${chargeMonth}]`;
+        const existingNotes = tenant.notes ? String(tenant.notes).trim() : "";
         const updatedNotes = existingNotes ? `${existingNotes} ${adjTag}` : adjTag;
 
-        // 2. Update tenant row
         const { error: tUpErr } = await supabase
             .from("arms_tenants")
             .update({
-                balance: newBalance,
+                balance: trueNewBalance,
                 notes: updatedNotes,
-                updated_at: new Date().toISOString(),
+                updated_at: nowIso,
             })
             .eq("tenant_id", tenantIdNum);
 
@@ -61,78 +323,15 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: tUpErr.message }, { status: 500 });
         }
 
-        // 3. Update or create bill in arms_billing for that month
-        const { data: existingBill } = await supabase
-            .from("arms_billing")
-            .select("*")
-            .eq("tenant_id", tenantIdNum)
-            .eq("billing_month", chargeMonth)
-            .maybeSingle();
-
-        let billId: number | undefined;
-
-        if (existingBill) {
-            billId = existingBill.billing_id;
-            const currentPaid = Number(existingBill.amount_paid || 0);
-            const currentBillBal = Number(existingBill.balance || 0);
-
-            // Keep base rent_amount pristine so 10% late fee is strictly calculated on monthly rent
-            const updatedBillBal = Math.max(0, currentBillBal + amountNum);
-            const updatedStatus = updatedBillBal <= 0 ? "Paid" : (currentPaid > 0 ? "Partial" : "Unpaid");
-            const billNote = existingBill.notes
-                ? `${existingBill.notes} | [${type || "Charge"}: ${amountNum > 0 ? "+" : ""}${amountNum} (${cleanDesc})]`
-                : `[${type || "Charge"}: ${amountNum > 0 ? "+" : ""}${amountNum} (${cleanDesc})]`;
-
-            const { error: bUpErr } = await supabase
-                .from("arms_billing")
-                .update({
-                    balance: updatedBillBal,
-                    status: updatedStatus,
-                    notes: billNote,
-                    updated_at: new Date().toISOString(),
-                })
-                .eq("billing_id", billId);
-
-            if (bUpErr) console.warn("[Billing Charge API] Could not update bill row:", bUpErr.message);
-        } else {
-            const rentAmt = Number(tenant.monthly_rent || 0);
-            const billBal = Math.max(0, amountNum);
-            const billNote = `[${type || "Charge"}: ${amountNum > 0 ? "+" : ""}${amountNum} (${cleanDesc})]`;
-
-            const { data: newBill, error: bInsErr } = await supabase
-                .from("arms_billing")
-                .insert({
-                    tenant_id: tenant.tenant_id,
-                    unit_id: tenant.unit_id,
-                    location_id: tenant.location_id,
-                    billing_month: chargeMonth,
-                    billing_date: new Date().toISOString().slice(0, 10),
-                    due_date: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
-                    rent_amount: rentAmt,
-                    amount_paid: 0,
-                    balance: billBal,
-                    status: "Unpaid",
-                    notes: billNote,
-                    created_at: new Date().toISOString(),
-                    updated_at: new Date().toISOString(),
-                })
-                .select()
-                .single();
-
-            if (!bInsErr && newBill) {
-                billId = newBill.billing_id;
-            }
-        }
-
         return NextResponse.json({
             success: true,
-            newBalance,
+            newBalance: trueNewBalance,
+            appliedDelta: amountNum,
             billId,
-            message: `Successfully applied ${amountNum >= 0 ? "+" : ""}${amountNum} to ${tenant.tenant_name}. New balance: KES ${newBalance.toLocaleString()}`,
+            message: `Updated arrears (${amountNum >= 0 ? "+" : ""}KES ${amountNum.toLocaleString()}) for ${tenant.tenant_name}. New balance: KES ${trueNewBalance.toLocaleString()}`,
         });
-
     } catch (err: any) {
         console.error("[Billing Charge API] Error:", err.message);
-        return NextResponse.json({ error: err.message || "Failed to add charge" }, { status: 500 });
+        return NextResponse.json({ error: err.message || "Failed to update arrears" }, { status: 500 });
     }
 }
