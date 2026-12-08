@@ -1,37 +1,35 @@
 'use client';
-import { useState, useEffect, useCallback, useMemo, Fragment } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     getTenants, addTenant, updateTenant, deactivateTenant, deleteTenantPermanently, getUnits,
     getLocations, calculateUnpaidRent, generateMonthlyBills, getMoveInPayment,
     updateMoveInPayment, getAllTenantUnits, getTenantUnits, saveTenantUnits,
     getTenantMonthlyRentForMonth, parseComradesFromNotes,
-    calculateMoveInProratedRent, isExemptFromMoveInPenalty
+    calculateMoveInProratedRent, getSettings
 } from '@/lib/supabase';
 import { hashPassword } from '@/lib/password';
 import toast from 'react-hot-toast';
 import { topProgress } from '@/components/TopProgressBar';
 import {
     FiArrowUpRight,
-    FiChevronLeft,
-    FiChevronRight,
     FiDownload,
     FiFileText,
     FiLayers,
     FiPlus,
     FiPrinter,
-    FiRefreshCw,
     FiSave,
-    FiSend,
-    FiSliders,
     FiTrash2,
     FiX,
 } from 'react-icons/fi';
 import {
     LuBuilding2,
     LuCalendar,
-    LuChevronDown,
+    LuChevronRight,
     LuFileSpreadsheet,
+    LuFileText,
     LuHouse,
+    LuKey,
+    LuPhone,
     LuRefreshCw,
     LuSearch,
     LuShield,
@@ -43,9 +41,15 @@ import {
     LuWallet,
     LuX,
 } from 'react-icons/lu';
-import { exportTenantsToExcel } from '@/lib/exportTenantsExcel';
+import {
+    exportTenantsToExcel,
+    exportTenantsToPDF,
+    exportSingleTenantStatementPDF,
+    type OrgProfileMeta,
+} from '@/lib/exportTenantsExcel';
 import { UltraHeroCard } from '@/components/dashboard/UltraHeroCard';
 import { AuroraPagination } from '@/components/dashboard/AuroraPagination';
+import { AuroraSelect, type AuroraSelectOption } from '@/components/ui/AuroraSelect';
 import {
     UltraTenantsDataGrid,
     type TenantSortField,
@@ -136,6 +140,7 @@ export default function TenantsPage() {
     const [loading, setLoading] = useState(true);
     const [syncing, setSyncing] = useState(false);
     const [exporting, setExporting] = useState(false);
+    const [orgProfile, setOrgProfile] = useState<OrgProfileMeta>({});
 
     // ── Interactive Sub-Tabs ──
     const [activeTab, setActiveTab] = useState<TenantSubTab>('directory');
@@ -219,12 +224,24 @@ export default function TenantsPage() {
         setLoading(true);
         topProgress.start();
         try {
-            const [t, u, l, ur] = await Promise.all([
+            const [t, u, l, ur, settingsRows] = await Promise.all([
                 getTenants(locId ?? undefined),
                 getUnits(),
                 getLocations(),
                 calculateUnpaidRent(locId ?? undefined),
+                getSettings().catch(() => []),
             ]);
+            const settingsMap: Record<string, string> = {};
+            (settingsRows || []).forEach((row: any) => {
+                if (row?.setting_key) settingsMap[row.setting_key] = row.setting_value || '';
+            });
+            setOrgProfile({
+                companyName: settingsMap.company_name || undefined,
+                phone: settingsMap.company_phone || undefined,
+                email: settingsMap.company_email || undefined,
+                address: settingsMap.company_address || undefined,
+                logoUrl: settingsMap.company_logo_url || undefined,
+            });
             // Build real-balance map and detailed breakdown from calculateUnpaidRent
             const balMap: Record<number, number> = {};
             const detailsMap: Record<number, any> = {};
@@ -284,53 +301,70 @@ export default function TenantsPage() {
         setSyncing(false);
     };
 
-    // ── Excel Export ──
+    // ── Shared Tenant Export Mapper (Excel & PDF) ──
+    const buildExportRows = (itemsToExport: any[]) => {
+        const cm = new Date().toISOString().slice(0, 7);
+        return itemsToExport.map((tenant, idx) => {
+            const bal = tenantBalances[tenant.tenant_id] ?? tenant.balance ?? 0;
+            const det = tenantDetails[tenant.tenant_id];
+            const moveIn = tenant.move_in_date?.slice(0, 7) || '';
+            let monthsBehind = 0;
+            if (moveIn && moveIn < cm) {
+                const s = new Date(moveIn + '-01');
+                const e = new Date(cm + '-01');
+                monthsBehind = (e.getFullYear() - s.getFullYear()) * 12 + (e.getMonth() - s.getMonth());
+            }
+            const allUnits = tenantUnitsMap[tenant.tenant_id];
+            const unitName =
+                allUnits && allUnits.length > 0
+                    ? allUnits.map((u: any) => u.arms_units?.unit_name || u.unit_name || '').filter(Boolean).join(' + ')
+                    : tenant.arms_units?.unit_name || '';
+            return {
+                no: idx + 1,
+                folioId: `TEN-${String(tenant.tenant_id).padStart(4, '0')}`,
+                name: tenant.tenant_name || '',
+                phone: tenant.phone || '',
+                email: tenant.email || '',
+                idNumber: tenant.id_number || '',
+                unit: unitName,
+                location: tenant.arms_locations?.location_name || '',
+                moveInDate: tenant.move_in_date ? new Date(tenant.move_in_date).toLocaleDateString('en-KE') : '',
+                status: tenant.status || '',
+                monthlyRent: Number(tenant.monthly_rent) || 0,
+                depositHeld: Number(tenant.deposit_paid) || 0,
+                totalOwed: det?.totalOwed || 0,
+                totalPaid: det?.totalPaidAllTime || 0,
+                penalty: det?.totalPenalty || 0,
+                outstandingBalance: bal,
+                monthsBehind,
+            };
+        });
+    };
+
+    // ── Excel Export (Ultra-Premium Workbook) ──
     const handleExportExcel = async (exportSubset?: any[]) => {
         const itemsToExport = exportSubset || filtered;
         if (itemsToExport.length === 0) { toast.error('No tenants to export'); return; }
         setExporting(true);
-        const t = toast.loading(`Preparing Excel for ${itemsToExport.length} tenants…`);
+        const t = toast.loading(`Generating Executive Excel for ${itemsToExport.length} tenants…`);
         try {
-            const currentMonth = new Date().toISOString().slice(0, 7);
-            const rows = itemsToExport.map((tenant, idx) => {
-                const bal  = tenantBalances[tenant.tenant_id] ?? tenant.balance ?? 0;
-                const det  = tenantDetails[tenant.tenant_id];
-                const moveIn = tenant.move_in_date?.slice(0, 7) || '';
-                let monthsBehind = 0;
-                if (moveIn && moveIn < currentMonth) {
-                    const s = new Date(moveIn + '-01');
-                    const e = new Date(currentMonth + '-01');
-                    monthsBehind = (e.getFullYear() - s.getFullYear()) * 12 + (e.getMonth() - s.getMonth());
-                }
-                const allUnits = tenantUnitsMap[tenant.tenant_id];
-                const unitName = allUnits && allUnits.length > 0
-                    ? allUnits.map((u: any) => u.arms_units?.unit_name || u.unit_name || '').filter(Boolean).join(' + ')
-                    : tenant.arms_units?.unit_name || '';
-                return {
-                    no:               idx + 1,
-                    name:             tenant.tenant_name || '',
-                    phone:            tenant.phone || '',
-                    email:            tenant.email || '',
-                    idNumber:         tenant.id_number || '',
-                    unit:             unitName,
-                    location:         tenant.arms_locations?.location_name || '',
-                    moveInDate:       tenant.move_in_date ? new Date(tenant.move_in_date).toLocaleDateString('en-KE') : '',
-                    status:           tenant.status || '',
-                    monthlyRent:      Number(tenant.monthly_rent) || 0,
-                    totalOwed:        det?.totalOwed   || 0,
-                    totalPaid:        det?.totalPaidAllTime || 0,
-                    penalty:          det?.totalPenalty || 0,
-                    outstandingBalance: bal,
-                    monthsBehind,
-                };
-            });
-            const title = `Tenant Outstanding Balance Report — ${new Date().toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })}`;
-            await exportTenantsToExcel(rows, title, 'ARMS Admin');
-            toast.success(`✅ Exported ${rows.length} tenants to Excel!`, { id: t });
+            const rows = buildExportRows(itemsToExport);
+            const title = `Tenant Portfolio & Balance Schedule — ${new Date().toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })}`;
+            await exportTenantsToExcel(rows, title, 'ARMS Admin', orgProfile);
+            toast.success(`Exported ${rows.length} tenants to Ultra Excel!`, { id: t });
         } catch (err: any) {
             toast.error(err.message || 'Export failed', { id: t });
         }
         setExporting(false);
+    };
+
+    // ── PDF Export (Executive Print-Ready Report) ──
+    const handleExportPDF = (exportSubset?: any[]) => {
+        const itemsToExport = exportSubset || filtered;
+        if (itemsToExport.length === 0) { toast.error('No tenants to export'); return; }
+        const rows = buildExportRows(itemsToExport);
+        const title = `Tenant Portfolio & Balance Schedule — ${new Date().toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })}`;
+        exportTenantsToPDF(rows, title, 'ARMS Admin', orgProfile);
     };
 
     // ── Derived KPI Metrics ──
@@ -515,6 +549,75 @@ export default function TenantsPage() {
         ) &&
         u.unit_id !== form.unit_id &&
         !additionalUnits.some((au, i) => i !== excludeIdx && au.unit_id === u.unit_id)
+    );
+
+    const toUnitSelectOptions = (unitList: any[]): AuroraSelectOption[] =>
+        unitList.map((u) => {
+            const isCurrent = u.unit_id === editItem?.unit_id || editTenantUnitIds.has(u.unit_id);
+            return {
+                value: u.unit_id,
+                label: u.unit_name,
+                subtitle: `${u.unit_type || 'Standard Room'}${u.floor_number ? ` · Floor ${u.floor_number}` : ''} · ${
+                    isCurrent ? 'Current Assigned' : 'Vacant Ready'
+                }`,
+                badge: `${fmt(u.monthly_rent || 0)}/mo`,
+                badgeTone: isCurrent ? 'purple' : 'emerald',
+            };
+        });
+
+    const estateFilterOptions: AuroraSelectOption[] = useMemo(
+        () => [
+            {
+                value: '',
+                label: `All Estates (${locations.length})`,
+                subtitle: `${activeTenants.length} active leases portfolio-wide`,
+                badge: 'All',
+                badgeTone: 'blue',
+            },
+            ...locations.map((l) => {
+                const count = activeTenants.filter((t) => t.location_id === l.location_id).length;
+                return {
+                    value: l.location_id,
+                    label: l.location_name,
+                    subtitle: l.address || 'Rental Property Estate',
+                    badge: `${count} active`,
+                    badgeTone: (count > 0 ? 'emerald' : 'slate') as AuroraSelectOption['badgeTone'],
+                };
+            }),
+        ],
+        [locations, activeTenants]
+    );
+
+    const sortSelectOptions: AuroraSelectOption[] = [
+        { value: 'name', label: 'Sort: Tenant Name', subtitle: 'Alphabetical A–Z order', badge: 'A–Z', badgeTone: 'purple' },
+        { value: 'balance', label: 'Sort: FIFO Balance Due', subtitle: 'Highest debt exposure', badge: 'Debt', badgeTone: 'rose' },
+        { value: 'rent', label: 'Sort: Monthly Rent', subtitle: 'Highest monthly rent first', badge: 'Rent', badgeTone: 'blue' },
+        { value: 'paid', label: 'Sort: Paid All-Time', subtitle: 'Cumulative collections', badge: 'Paid', badgeTone: 'emerald' },
+        { value: 'movein', label: 'Sort: Move-In Date', subtitle: 'Lease admission chronology', badge: 'Date', badgeTone: 'amber' },
+        { value: 'location', label: 'Sort: Estate / Property', subtitle: 'Grouped by property', badge: 'Estate', badgeTone: 'blue' },
+        { value: 'id', label: 'Sort: Folio ID', subtitle: 'TEN sequence order', badge: 'ID', badgeTone: 'slate' },
+    ];
+
+    const modalPropertyOptions: AuroraSelectOption[] = useMemo(
+        () =>
+            locations.map((l) => {
+                const vacCount = units.filter(
+                    (u) =>
+                        u.location_id === l.location_id &&
+                        ((!allOccupiedUnitIds.has(u.unit_id) && u.status !== 'Maintenance') ||
+                            u.unit_id === editItem?.unit_id ||
+                            editTenantUnitIds.has(u.unit_id))
+                ).length;
+                return {
+                    value: l.location_id,
+                    label: l.location_name,
+                    subtitle: vacCount > 0 ? `${vacCount} unit${vacCount === 1 ? '' : 's'} available` : 'No vacant units',
+                    badge: `${vacCount} open`,
+                    badgeTone: (vacCount > 0 ? 'emerald' : 'amber') as AuroraSelectOption['badgeTone'],
+                };
+            }),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [locations, units, tenants, tenantUnitsMap, editItem]
     );
 
     const openAdd = () => {
@@ -870,7 +973,17 @@ export default function TenantsPage() {
                         style={{ background: 'linear-gradient(95deg, #059669 0%, #10b981 100%)' }}
                     >
                         <LuFileSpreadsheet size={14} />
-                        <span>{exporting ? 'Exporting…' : `Export Excel (${filtered.length})`}</span>
+                        <span>{exporting ? 'Exporting…' : `Excel (${filtered.length})`}</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => handleExportPDF()}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-black text-white shadow-[0_6px_16px_rgba(225,29,72,0.28)] hover:scale-[1.02] transition"
+                        style={{ background: 'linear-gradient(95deg, #be123c 0%, #e11d48 55%, #7c3aed 100%)' }}
+                    >
+                        <LuFileText size={14} />
+                        <span>Export PDF</span>
                     </button>
 
                     <button
@@ -1029,53 +1142,39 @@ export default function TenantsPage() {
                         )}
                     </div>
 
-                    {/* Icon-Badged Estate Selector */}
-                    <div className="relative flex items-center bg-[#f8faff] border border-blue-200/80 rounded-2xl pl-2.5 pr-7 py-2 shadow-xs">
-                        <span className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center mr-2 shrink-0">
-                            <LuBuilding2 size={12} />
-                        </span>
-                        <select
-                            value={locationFilter || ''}
-                            onChange={(e) => {
-                                setLocationFilter(e.target.value ? Number(e.target.value) : null);
+                    {/* Custom Aurora Searchable Estate Dropdown */}
+                    <div className="w-full sm:w-64">
+                        <AuroraSelect
+                            value={locationFilter ?? ''}
+                            onChange={(val) => {
+                                setLocationFilter(val ? Number(val) : null);
                                 setPage(1);
                             }}
-                            className="appearance-none bg-transparent text-xs font-extrabold text-slate-800 focus:outline-none pr-3 cursor-pointer"
-                        >
-                            <option value="">All Estates ({locations.length})</option>
-                            {locations.map((l) => (
-                                <option key={l.location_id} value={l.location_id}>
-                                    {l.location_name}
-                                </option>
-                            ))}
-                        </select>
-                        <LuChevronDown size={13} className="absolute right-2.5 text-slate-400 pointer-events-none" />
+                            options={estateFilterOptions}
+                            placeholder={`All Estates (${locations.length})`}
+                            searchPlaceholder="Search estate / property…"
+                            icon={<LuBuilding2 size={14} />}
+                            iconBgClass="bg-emerald-100 text-emerald-700"
+                            accentColor="emerald"
+                        />
                     </div>
 
-                    {/* Icon-Badged Sort Control */}
-                    <div className="relative flex items-center bg-[#f8faff] border border-blue-200/80 rounded-2xl pl-2.5 pr-7 py-2 shadow-xs">
-                        <span className="w-6 h-6 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center mr-2 shrink-0">
-                            <LuSlidersHorizontal size={12} />
-                        </span>
-                        <select
+                    {/* Custom Aurora Sort Selector */}
+                    <div className="w-full sm:w-60">
+                        <AuroraSelect
                             value={sortBy}
-                            onChange={(e) => {
-                                const nextField = e.target.value as TenantSortField;
+                            onChange={(val) => {
+                                const nextField = val as TenantSortField;
                                 setSortBy(nextField);
                                 setSortAsc(nextField === 'name' || nextField === 'location' || nextField === 'id');
                                 setPage(1);
                             }}
-                            className="appearance-none bg-transparent text-xs font-extrabold text-slate-800 focus:outline-none pr-3 cursor-pointer"
-                        >
-                            <option value="name">Sort: Tenant Name</option>
-                            <option value="balance">Sort: FIFO Balance Due</option>
-                            <option value="rent">Sort: Monthly Rent</option>
-                            <option value="paid">Sort: Paid All-Time</option>
-                            <option value="movein">Sort: Move-In Date</option>
-                            <option value="location">Sort: Estate / Property</option>
-                            <option value="id">Sort: Folio ID</option>
-                        </select>
-                        <LuChevronDown size={13} className="absolute right-2.5 text-slate-400 pointer-events-none" />
+                            options={sortSelectOptions}
+                            searchable={false}
+                            icon={<LuSlidersHorizontal size={14} />}
+                            iconBgClass="bg-purple-100 text-purple-700"
+                            accentColor="purple"
+                        />
                     </div>
 
                     {hasActiveFilters && (
@@ -1412,253 +1511,380 @@ export default function TenantsPage() {
                 10. FLOATING BULK SELECTION DOCK (WHEN ROWS ARE SELECTED)
             ══════════════════════════════════════════════════════════════════════ */}
             {selectedIds.size > 0 && (
-                <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 text-white backdrop-blur-md px-5 py-3 rounded-2xl shadow-2xl border border-slate-700/80 flex items-center gap-4 animate-fadeIn">
-                    <span className="text-xs font-black text-indigo-300">
+                <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-50 bg-[#071b45]/95 text-white backdrop-blur-xl px-5 py-3 rounded-full shadow-[0_14px_40px_rgba(7,27,69,0.45)] border border-cyan-400/35 flex items-center gap-3 animate-fadeIn">
+                    <span className="text-xs font-black text-emerald-300">
                         {selectedIds.size} tenant{selectedIds.size > 1 ? 's' : ''} selected
                     </span>
 
-                    <div className="h-4 w-px bg-slate-700" />
+                    <div className="h-4 w-px bg-white/20" />
 
                     <button
+                        type="button"
                         onClick={() => {
                             const subset = tenants.filter(t => selectedIds.has(t.tenant_id));
                             handleExportExcel(subset);
                         }}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold transition border border-slate-700"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-xs font-black transition shadow-sm"
                     >
-                        <FiDownload size={13} /> Export Selected
+                        <LuFileSpreadsheet size={13} /> Excel Selected
                     </button>
 
                     <button
-                        onClick={() => setSelectedIds(new Set())}
-                        className="text-xs text-slate-400 hover:text-white transition font-medium"
+                        type="button"
+                        onClick={() => {
+                            const subset = tenants.filter(t => selectedIds.has(t.tenant_id));
+                            handleExportPDF(subset);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-600 hover:bg-rose-500 text-xs font-black transition shadow-sm"
                     >
-                        Clear Selection
+                        <LuFileText size={13} /> PDF Selected
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => setSelectedIds(new Set())}
+                        className="text-xs text-slate-300 hover:text-white transition font-bold px-2"
+                    >
+                        Clear
                     </button>
                 </div>
             )}
 
             {/* ══════════════════════════════════════════════════════════════════════
-                11. SUPER ULTRA ADD / EDIT TENANT MODAL (WORLD-CLASS GLASSMORPHIC DIALOG)
+                11. BRIGHT VIBRANT EXECUTIVE AURORA ADD / EDIT TENANT MODAL
             ══════════════════════════════════════════════════════════════════════ */}
             {showModal && (
                 <div
-                    className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-md p-4 animate-fadeIn"
+                    className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-md p-3 sm:p-4 animate-fadeIn"
                     onClick={() => setShowModal(false)}
                 >
                     <div
-                        className="bg-white rounded-3xl shadow-2xl border border-slate-100 w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col font-sans"
+                        className="bg-white rounded-[28px] shadow-[0_28px_80px_rgba(7,27,69,0.42)] border border-white/80 w-full max-w-3xl overflow-hidden max-h-[92vh] flex flex-col font-sans"
                         onClick={e => e.stopPropagation()}
                     >
-                        {/* Modal Header */}
+                        {/* Vibrant Multi-Stop Aurora Modal Header */}
                         <div
                             className="px-6 py-5 flex items-center justify-between text-white relative overflow-hidden"
                             style={{
                                 background: editItem
-                                    ? 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)'
-                                    : 'linear-gradient(135deg, #059669 0%, #0d9488 100%)'
+                                    ? 'linear-gradient(125deg, #4f46e5 0%, #7c3aed 48%, #06b6d4 100%)'
+                                    : 'linear-gradient(125deg, #06b6d4 0%, #2563eb 38%, #7c3aed 72%, #10b981 100%)',
                             }}
                         >
-                            <div className="absolute right-0 top-0 w-36 h-36 rounded-full -translate-y-12 translate-x-12 opacity-15 bg-white pointer-events-none" />
-                            <div className="relative z-10">
-                                <h2 className="text-lg sm:text-xl font-black flex items-center gap-2">
-                                    {editItem ? '✏️ Update Tenant Record' : '🆕 Register New Tenant'}
-                                </h2>
-                                <p className="text-white/80 text-xs mt-0.5 font-medium">
-                                    {editItem ? 'Edit tenant properties, room assignments, and move-in ledger' : 'Complete details to register lease and initialize auto-billing'}
-                                </p>
+                            <div className="absolute -right-8 -top-10 w-44 h-44 rounded-full bg-white/15 blur-xl pointer-events-none" />
+                            <div className="absolute left-1/3 -bottom-10 w-32 h-32 rounded-full bg-emerald-300/20 blur-xl pointer-events-none" />
+
+                            <div className="relative z-10 flex items-center gap-3.5 min-w-0">
+                                <div className="w-12 h-12 rounded-2xl bg-white/20 backdrop-blur-md border border-white/35 flex items-center justify-center shadow-lg shrink-0">
+                                    {editItem ? <LuSparkles size={22} className="text-amber-200" /> : <LuUserPlus size={22} className="text-emerald-200" />}
+                                </div>
+                                <div className="min-w-0">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="px-2.5 py-0.5 rounded-full bg-white/25 border border-white/30 text-[10px] font-black uppercase tracking-wider">
+                                            {editItem ? `FOLIO TEN-${String(editItem.tenant_id).padStart(4, '0')}` : 'NEW LEASE ADMISSION'}
+                                        </span>
+                                        <h2 className="text-lg sm:text-xl font-black tracking-tight truncate">
+                                            {editItem ? 'Update Tenant Profile & Units' : 'Register New Tenant'}
+                                        </h2>
+                                    </div>
+                                    <p className="text-white/90 text-xs mt-0.5 font-medium truncate">
+                                        {editItem
+                                            ? 'Update profile details, rooms, comrades, move-in ledger & mobile app PIN'
+                                            : 'Complete onboarding workflow with live room allocation & automated FIFO billing'}
+                                    </p>
+                                </div>
                             </div>
+
                             <button
+                                type="button"
                                 onClick={() => setShowModal(false)}
-                                className="p-2 rounded-xl bg-white/20 hover:bg-white/30 text-white transition relative z-10"
+                                className="w-9 h-9 rounded-full bg-white/20 hover:bg-white/35 border border-white/30 text-white flex items-center justify-center transition relative z-10 shrink-0"
                             >
                                 <FiX size={18} />
                             </button>
                         </div>
 
-                        {/* Modal Step Navigation Bar */}
-                        <div className="flex border-b border-slate-200 bg-slate-50/80 px-6 py-2.5 gap-2 overflow-x-auto text-xs font-black">
+                        {/* Unclipped 4-Column Vibrant Aurora Stepper Tabs */}
+                        <div className="px-5 py-3 bg-gradient-to-r from-sky-50/90 via-purple-50/80 to-emerald-50/90 border-b border-indigo-100 grid grid-cols-2 sm:grid-cols-4 gap-2">
                             {[
-                                { id: 'identity', label: '1. Identity & Contact', icon: '👤' },
-                                { id: 'units', label: '2. Units & Rent', icon: '🏠' },
-                                { id: 'billing', label: '3. Billing & Arrears', icon: '📅' },
-                                { id: 'agreement', label: '4. Agreement & Notes', icon: '📋' },
-                            ].map(step => (
-                                <button
-                                    key={step.id}
-                                    type="button"
-                                    onClick={() => setModalStep(step.id as any)}
-                                    className={`px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 whitespace-nowrap ${
-                                        modalStep === step.id
-                                            ? 'bg-white shadow text-indigo-700 border border-slate-200 font-extrabold'
-                                            : 'text-slate-500 hover:text-slate-800'
-                                    }`}
-                                >
-                                    <span>{step.icon}</span>
-                                    <span>{step.label}</span>
-                                </button>
-                            ))}
+                                {
+                                    id: 'identity',
+                                    stepNum: '1',
+                                    label: 'Identity & PIN',
+                                    activeGrad: 'linear-gradient(95deg, #0284c7 0%, #4f46e5 100%)',
+                                    badgeClass: 'bg-sky-100 text-sky-700',
+                                },
+                                {
+                                    id: 'units',
+                                    stepNum: '2',
+                                    label: 'Units & Rent',
+                                    activeGrad: 'linear-gradient(95deg, #059669 0%, #0d9488 100%)',
+                                    badgeClass: 'bg-emerald-100 text-emerald-700',
+                                },
+                                {
+                                    id: 'billing',
+                                    stepNum: '3',
+                                    label: 'Billing & Dates',
+                                    activeGrad: 'linear-gradient(95deg, #7c3aed 0%, #c026d3 100%)',
+                                    badgeClass: 'bg-purple-100 text-purple-700',
+                                },
+                                {
+                                    id: 'agreement',
+                                    stepNum: '4',
+                                    label: 'Lease & Notes',
+                                    activeGrad: 'linear-gradient(95deg, #d97706 0%, #e11d48 100%)',
+                                    badgeClass: 'bg-amber-100 text-amber-800',
+                                },
+                            ].map((step) => {
+                                const isActive = modalStep === step.id;
+                                return (
+                                    <button
+                                        key={step.id}
+                                        type="button"
+                                        onClick={() => setModalStep(step.id as any)}
+                                        className={`px-3 py-2 rounded-2xl text-xs font-black transition-all flex items-center gap-2 ${
+                                            isActive
+                                                ? 'text-white shadow-md scale-[1.01]'
+                                                : 'bg-white/90 text-slate-700 border border-slate-200/80 hover:border-indigo-300'
+                                        }`}
+                                        style={isActive ? { background: step.activeGrad } : undefined}
+                                    >
+                                        <span
+                                            className={`w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center shrink-0 ${
+                                                isActive ? 'bg-white/25 text-white' : step.badgeClass
+                                            }`}
+                                        >
+                                            {step.stepNum}
+                                        </span>
+                                        <span className="truncate">{step.label}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {/* Live Preview Summary Bar */}
+                        <div className="px-6 py-2 bg-[#f8fbff] border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-black text-slate-800 truncate max-w-[180px]">
+                                    {form.tenant_name.trim() || 'New Tenant'}
+                                </span>
+                                <span className="text-slate-300">·</span>
+                                <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-extrabold">
+                                    {locations.find((l) => l.location_id === form.location_id)?.location_name || 'Select Estate'}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 font-extrabold">
+                                    {units.find((u) => u.unit_id === form.unit_id)?.unit_name || 'No Unit Yet'}
+                                    {totalRoomCount > 1 ? ` (+${totalRoomCount - 1})` : ''}
+                                </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono font-black">
+                                    Total Rent: {fmt(totalCombinedRent)}/mo
+                                </span>
+                            </div>
                         </div>
 
                         {/* Modal Body */}
-                        <div className="p-6 space-y-4 overflow-y-auto max-h-[65vh]">
+                        <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1 bg-gradient-to-b from-white via-[#fcfdff] to-[#f8faff]">
 
-                            {/* Step 1: Personal Identity */}
+                            {/* Step 1: Bright Personal Identity & App PIN */}
                             {modalStep === 'identity' && (
-                                <div className="space-y-3.5">
-                                    <div>
-                                        <label className="text-xs font-bold text-slate-700 mb-1 block">Full Legal Name *</label>
-                                        <input
-                                            value={form.tenant_name}
-                                            onChange={e => setForm({ ...form, tenant_name: e.target.value })}
-                                            className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500 transition"
-                                            placeholder="e.g. John Kamau Mwangi"
-                                        />
-                                    </div>
-
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                <div className="space-y-4">
+                                    <div className="p-4 rounded-2xl bg-gradient-to-br from-sky-50/80 via-white to-indigo-50/70 border border-sky-200/80 shadow-xs space-y-3.5">
                                         <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">Primary Mobile Phone *</label>
-                                            <input
-                                                value={form.phone}
-                                                onChange={e => {
-                                                    const phone = e.target.value;
-                                                    const autoPin = derivePinFromPhone(phone);
-                                                    setForm(prev => ({
-                                                        ...prev,
-                                                        phone,
-                                                        password_hash: !editItem && (prev.password_hash === '' || prev.password_hash === derivePinFromPhone(prev.phone))
-                                                            ? autoPin
-                                                            : prev.password_hash,
-                                                    }));
-                                                }}
-                                                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500 transition"
-                                                placeholder="07XXXXXXXX"
-                                            />
-                                        </div>
-
-                                        <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">National ID / Passport</label>
-                                            <input
-                                                value={form.id_number}
-                                                onChange={e => setForm({ ...form, id_number: e.target.value })}
-                                                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500 transition"
-                                                placeholder="National ID Number"
-                                            />
-                                        </div>
-
-                                        <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">
-                                                🔐 Mobile App PIN {editItem ? '(blank = keep current)' : '*'}
+                                            <label className="text-xs font-black text-sky-900 mb-1.5 flex items-center gap-1.5">
+                                                <LuUsers size={13} className="text-sky-600" /> Full Legal Name *
                                             </label>
-                                            <div className="relative">
-                                                <input
-                                                    type="text"
-                                                    value={form.password_hash}
-                                                    onChange={e => setForm({ ...form, password_hash: e.target.value.replace(/\D/g, '').slice(0, 6) })}
-                                                    className="w-full px-3.5 py-2.5 pr-20 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-mono font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500 transition"
-                                                    placeholder={editItem ? 'Keep current PIN' : 'Auto 6 digits'}
-                                                    maxLength={6}
-                                                    inputMode="numeric"
-                                                />
-                                                {!editItem && form.phone && (
-                                                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-black text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200">
-                                                        ⚡ AUTO PIN
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <p className="text-[10px] text-slate-400 mt-1">
-                                                Auto-derived from last 6 digits of phone for tenant mobile app sign-in.
-                                            </p>
+                                            <input
+                                                value={form.tenant_name}
+                                                onChange={e => setForm({ ...form, tenant_name: e.target.value })}
+                                                className="w-full px-4 py-2.5 bg-white border-2 border-sky-200/80 rounded-2xl text-xs sm:text-sm font-bold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition"
+                                                placeholder="e.g. John Kamau Mwangi"
+                                            />
                                         </div>
 
-                                        <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">Email Address (Optional)</label>
-                                            <input
-                                                value={form.email}
-                                                onChange={e => setForm({ ...form, email: e.target.value })}
-                                                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500 transition"
-                                                placeholder="tenant@domain.com"
-                                            />
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                            <div>
+                                                <label className="text-xs font-black text-sky-900 mb-1.5 flex items-center gap-1.5">
+                                                    <LuPhone size={13} className="text-emerald-600" /> Primary Mobile Phone *
+                                                </label>
+                                                <input
+                                                    value={form.phone}
+                                                    onChange={e => {
+                                                        const phone = e.target.value;
+                                                        const autoPin = derivePinFromPhone(phone);
+                                                        setForm(prev => ({
+                                                            ...prev,
+                                                            phone,
+                                                            password_hash: !editItem && (prev.password_hash === '' || prev.password_hash === derivePinFromPhone(prev.phone))
+                                                                ? autoPin
+                                                                : prev.password_hash,
+                                                        }));
+                                                    }}
+                                                    className="w-full px-4 py-2.5 bg-white border-2 border-emerald-200/80 rounded-2xl text-xs sm:text-sm font-mono font-bold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition"
+                                                    placeholder="07XXXXXXXX"
+                                                />
+                                            </div>
+
+                                            <div>
+                                                <label className="text-xs font-black text-sky-900 mb-1.5 block">National ID / Passport</label>
+                                                <input
+                                                    value={form.id_number}
+                                                    onChange={e => setForm({ ...form, id_number: e.target.value })}
+                                                    className="w-full px-4 py-2.5 bg-white border-2 border-purple-200/80 rounded-2xl text-xs sm:text-sm font-bold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20 transition"
+                                                    placeholder="National ID Number"
+                                                />
+                                            </div>
+
+                                            <div>
+                                                <label className="text-xs font-black text-indigo-900 mb-1.5 flex items-center gap-1.5">
+                                                    <LuKey size={13} className="text-indigo-600" />
+                                                    <span>Mobile App PIN {editItem ? '(blank = keep)' : '*'}</span>
+                                                </label>
+                                                <div className="relative">
+                                                    <input
+                                                        type="text"
+                                                        value={form.password_hash}
+                                                        onChange={e => setForm({ ...form, password_hash: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                                                        className="w-full px-4 py-2.5 pr-24 bg-white border-2 border-indigo-200/80 rounded-2xl text-xs sm:text-sm font-mono font-black text-indigo-900 placeholder-slate-400 focus:outline-none focus:border-indigo-500 transition"
+                                                        placeholder={editItem ? 'Keep current' : 'Auto 6 digits'}
+                                                        maxLength={6}
+                                                        inputMode="numeric"
+                                                    />
+                                                    {!editItem && form.phone && (
+                                                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-black text-white bg-gradient-to-r from-indigo-600 to-purple-600 px-2.5 py-0.5 rounded-full shadow-xs">
+                                                            AUTO PIN
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <p className="text-[10.5px] text-slate-500 font-medium mt-1">
+                                                    Auto-derived from last 6 digits of phone for mobile app login.
+                                                </p>
+                                            </div>
+
+                                            <div>
+                                                <label className="text-xs font-black text-sky-900 mb-1.5 block">Email Address (Optional)</label>
+                                                <input
+                                                    value={form.email}
+                                                    onChange={e => setForm({ ...form, email: e.target.value })}
+                                                    className="w-full px-4 py-2.5 bg-white border-2 border-cyan-200/80 rounded-2xl text-xs sm:text-sm font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-cyan-500 transition"
+                                                    placeholder="tenant@domain.com"
+                                                />
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
                             )}
 
-                            {/* Step 2: Property & Units Allocation */}
+                            {/* Step 2: Property & Custom Aurora Searchable Unit Allocation */}
                             {modalStep === 'units' && (
                                 <div className="space-y-4">
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                                        <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">Property / Location *</label>
-                                            <select
-                                                value={form.location_id}
-                                                onChange={e => setForm({ ...form, location_id: parseInt(e.target.value), unit_id: 0 })}
-                                                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:bg-white focus:border-indigo-500 transition cursor-pointer"
-                                            >
-                                                <option value={0}>Select property…</option>
-                                                {locations.map(l => (
-                                                    <option key={l.location_id} value={l.location_id}>{l.location_name}</option>
-                                                ))}
-                                            </select>
+                                    <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-50/75 via-white to-cyan-50/80 border border-emerald-200 shadow-xs space-y-3.5">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                            <div>
+                                                <label className="text-xs font-black text-emerald-950 mb-1.5 block">Property / Estate *</label>
+                                                <AuroraSelect
+                                                    value={form.location_id || ''}
+                                                    onChange={(val) => setForm({ ...form, location_id: parseInt(val || '0', 10) || 0, unit_id: 0 })}
+                                                    options={modalPropertyOptions}
+                                                    placeholder="Select property estate…"
+                                                    searchPlaceholder="Search property estate…"
+                                                    icon={<LuBuilding2 size={14} />}
+                                                    iconBgClass="bg-emerald-100 text-emerald-700"
+                                                    accentColor="emerald"
+                                                />
+                                            </div>
+
+                                            <div>
+                                                <label className="text-xs font-black text-emerald-950 mb-1.5 block">Primary Unit / Room *</label>
+                                                <AuroraSelect
+                                                    value={form.unit_id || ''}
+                                                    onChange={(val) => {
+                                                        const uid = parseInt(val || '0', 10) || 0;
+                                                        const unit = units.find(u => u.unit_id === uid);
+                                                        setForm({
+                                                            ...form,
+                                                            unit_id: uid,
+                                                            monthly_rent: unit ? String(unit.monthly_rent) : form.monthly_rent,
+                                                        });
+                                                    }}
+                                                    options={toUnitSelectOptions(availableUnits)}
+                                                    placeholder={availableUnits.length === 0 ? 'No vacant units in estate' : 'Select primary unit…'}
+                                                    searchPlaceholder="Search room number or type…"
+                                                    icon={<LuHouse size={14} />}
+                                                    iconBgClass="bg-cyan-100 text-cyan-700"
+                                                    accentColor="blue"
+                                                    emptyText="No vacant rooms in this property"
+                                                />
+                                            </div>
                                         </div>
 
-                                        <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">Primary Unit / Room *</label>
-                                            <select
-                                                value={form.unit_id}
-                                                onChange={e => {
-                                                    const uid = parseInt(e.target.value);
-                                                    const unit = units.find(u => u.unit_id === uid);
-                                                    setForm({ ...form, unit_id: uid, monthly_rent: unit ? String(unit.monthly_rent) : form.monthly_rent });
-                                                }}
-                                                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:bg-white focus:border-indigo-500 transition cursor-pointer"
-                                            >
-                                                <option value={0}>Select primary unit…</option>
-                                                {availableUnits.map(u => (
-                                                    <option key={u.unit_id} value={u.unit_id}>
-                                                        {u.unit_name} — {fmt(u.monthly_rent || 0)}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        </div>
+                                        {/* Selected Unit Highlight Strip */}
+                                        {form.unit_id > 0 && (() => {
+                                            const selUnit = units.find((u) => u.unit_id === form.unit_id);
+                                            if (!selUnit) return null;
+                                            return (
+                                                <div className="p-3 rounded-2xl bg-gradient-to-r from-[#071b45] via-indigo-700 to-emerald-700 text-white flex flex-wrap items-center justify-between gap-2 shadow-sm">
+                                                    <div className="flex items-center gap-2.5">
+                                                        <span className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center font-black text-xs">
+                                                            <LuHouse size={15} />
+                                                        </span>
+                                                        <div>
+                                                            <p className="text-xs font-black">{selUnit.unit_name}</p>
+                                                            <p className="text-[10px] text-cyan-200 font-semibold">
+                                                                {selUnit.unit_type || 'Standard Unit'}
+                                                                {selUnit.floor_number ? ` · Floor ${selUnit.floor_number}` : ''} · {selUnit.arms_locations?.location_name || 'Estate'}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                    <div className="text-right font-mono">
+                                                        <p className="text-xs font-black text-emerald-300">Default Rate: {fmt(selUnit.monthly_rent || 0)}</p>
+                                                        {selUnit.deposit_amount > 0 && (
+                                                            <p className="text-[10px] text-white/80">Std Dep: {fmt(selUnit.deposit_amount)}</p>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            );
+                                        })()}
 
-                                        <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">Primary Room Rent (KES) *</label>
-                                            <input
-                                                type="number"
-                                                value={form.monthly_rent}
-                                                onChange={e => setForm({ ...form, monthly_rent: e.target.value })}
-                                                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-black text-slate-800 focus:outline-none focus:bg-white focus:border-indigo-500 transition"
-                                                placeholder="0"
-                                            />
-                                        </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                            <div>
+                                                <label className="text-xs font-black text-emerald-950 mb-1.5 block">Primary Room Rent (KES) *</label>
+                                                <input
+                                                    type="number"
+                                                    value={form.monthly_rent}
+                                                    onChange={e => setForm({ ...form, monthly_rent: e.target.value })}
+                                                    className="w-full px-4 py-2.5 bg-white border-2 border-emerald-200/80 rounded-2xl text-xs sm:text-sm font-mono font-black text-slate-900 focus:outline-none focus:border-emerald-500 transition"
+                                                    placeholder="0"
+                                                />
+                                            </div>
 
-                                        <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">Security Deposit (KES)</label>
-                                            <input
-                                                type="number"
-                                                value={form.deposit_paid}
-                                                onChange={e => setForm({ ...form, deposit_paid: e.target.value })}
-                                                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-black text-slate-800 focus:outline-none focus:bg-white focus:border-indigo-500 transition"
-                                                placeholder="0"
-                                            />
+                                            <div>
+                                                <label className="text-xs font-black text-emerald-950 mb-1.5 block">Security Deposit Held (KES)</label>
+                                                <input
+                                                    type="number"
+                                                    value={form.deposit_paid}
+                                                    onChange={e => setForm({ ...form, deposit_paid: e.target.value })}
+                                                    className="w-full px-4 py-2.5 bg-white border-2 border-cyan-200/80 rounded-2xl text-xs sm:text-sm font-mono font-black text-slate-900 focus:outline-none focus:border-cyan-500 transition"
+                                                    placeholder="0"
+                                                />
+                                            </div>
                                         </div>
                                     </div>
 
                                     {/* Multi-Room Management Deck */}
-                                    <div className="rounded-2xl border-2 border-violet-200 overflow-hidden bg-white shadow-sm">
-                                        <div className="px-4 py-2.5 bg-violet-50/80 border-b border-violet-200/80 flex items-center justify-between">
+                                    <div className="rounded-2xl border-2 border-purple-200 overflow-hidden bg-white shadow-xs">
+                                        <div className="px-4 py-2.5 bg-gradient-to-r from-purple-100/80 to-indigo-100/70 border-b border-purple-200/80 flex items-center justify-between">
                                             <div className="flex items-center gap-2">
-                                                <FiLayers size={14} className="text-violet-600" />
-                                                <span className="text-xs font-black text-violet-900 uppercase tracking-wider">
-                                                    🏢 Additional Rooms & Units
+                                                <FiLayers size={14} className="text-purple-700" />
+                                                <span className="text-xs font-black text-purple-950 uppercase tracking-wider">
+                                                    Additional Rooms &amp; Stores
                                                 </span>
                                             </div>
                                             <button
                                                 type="button"
                                                 onClick={() => setAdditionalUnits(prev => [...prev, { unit_id: 0, rent: '' }])}
-                                                className="px-3 py-1 rounded-xl text-xs font-black text-white bg-violet-600 hover:bg-violet-700 transition flex items-center gap-1 shadow-sm"
+                                                className="px-3 py-1 rounded-full text-xs font-black text-white bg-gradient-to-r from-purple-600 to-indigo-600 hover:opacity-95 transition flex items-center gap-1 shadow-xs"
                                             >
                                                 <FiPlus size={12} /> Add Room
                                             </button>
@@ -1667,35 +1893,31 @@ export default function TenantsPage() {
                                         {additionalUnits.length > 0 ? (
                                             <div className="p-4 space-y-2.5">
                                                 {additionalUnits.map((au, idx) => (
-                                                    <div key={idx} className="flex items-center gap-3 p-3 rounded-2xl bg-violet-50/50 border border-violet-200/80">
-                                                        <span className="w-7 h-7 rounded-xl bg-violet-600 text-white font-black text-xs flex items-center justify-center flex-shrink-0">
+                                                    <div key={idx} className="flex items-center gap-3 p-3 rounded-2xl bg-purple-50/50 border border-purple-200/80">
+                                                        <span className="w-7 h-7 rounded-full bg-gradient-to-br from-purple-600 to-indigo-600 text-white font-black text-xs flex items-center justify-center flex-shrink-0">
                                                             {idx + 2}
                                                         </span>
-                                                        <div className="flex-1 grid grid-cols-2 gap-3">
+                                                        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
                                                             <div>
-                                                                <label className="text-[10px] font-bold text-violet-700 uppercase block mb-1">Room / Store</label>
-                                                                <select
-                                                                    value={au.unit_id}
-                                                                    onChange={e => {
-                                                                        const uid = parseInt(e.target.value);
+                                                                <label className="text-[10px] font-black text-purple-800 uppercase block mb-1">Room / Store</label>
+                                                                <AuroraSelect
+                                                                    value={au.unit_id || ''}
+                                                                    onChange={(val) => {
+                                                                        const uid = parseInt(val || '0', 10) || 0;
                                                                         const unit = units.find(u => u.unit_id === uid);
                                                                         setAdditionalUnits(prev => prev.map((item, i) => i === idx
                                                                             ? { ...item, unit_id: uid, rent: unit ? String(unit.monthly_rent) : item.rent }
                                                                             : item
                                                                         ));
                                                                     }}
-                                                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold"
-                                                                >
-                                                                    <option value={0}>Select unit…</option>
-                                                                    {availableForAdditional(idx).map(u => (
-                                                                        <option key={u.unit_id} value={u.unit_id}>
-                                                                            {u.unit_name} — {fmt(u.monthly_rent || 0)}
-                                                                        </option>
-                                                                    ))}
-                                                                </select>
+                                                                    options={toUnitSelectOptions(availableForAdditional(idx))}
+                                                                    placeholder="Select room…"
+                                                                    searchPlaceholder="Search unit…"
+                                                                    accentColor="purple"
+                                                                />
                                                             </div>
                                                             <div>
-                                                                <label className="text-[10px] font-bold text-violet-700 uppercase block mb-1">Room Rent</label>
+                                                                <label className="text-[10px] font-black text-purple-800 uppercase block mb-1">Room Rent (KES)</label>
                                                                 <input
                                                                     type="number"
                                                                     value={au.rent}
@@ -1705,7 +1927,7 @@ export default function TenantsPage() {
                                                                             : item
                                                                         ));
                                                                     }}
-                                                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold"
+                                                                    className="w-full px-3 py-2 bg-white border border-purple-200 rounded-2xl text-xs font-mono font-black text-slate-900"
                                                                     placeholder="Rent amount"
                                                                 />
                                                             </div>
@@ -1713,161 +1935,142 @@ export default function TenantsPage() {
                                                         <button
                                                             type="button"
                                                             onClick={() => setAdditionalUnits(prev => prev.filter((_, i) => i !== idx))}
-                                                            className="p-2 rounded-xl text-rose-500 hover:bg-rose-50 border border-rose-200 transition"
+                                                            className="p-2 rounded-full text-rose-600 hover:bg-rose-100 border border-rose-200 transition"
                                                         >
                                                             <FiTrash2 size={13} />
                                                         </button>
                                                     </div>
                                                 ))}
 
-                                                {/* Total Combined Rent Banner */}
-                                                <div className="p-3.5 rounded-2xl bg-violet-100/60 border border-violet-200 flex items-center justify-between">
+                                                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-purple-100 to-indigo-100 border border-purple-200 flex items-center justify-between">
                                                     <div>
-                                                        <p className="text-xs font-black text-violet-900">Total Monthly Portfolio Rent</p>
-                                                        <p className="text-[10px] text-violet-600 font-bold">{totalRoomCount} rooms combined</p>
+                                                        <p className="text-xs font-black text-purple-950">Total Combined Portfolio Rent</p>
+                                                        <p className="text-[10px] text-purple-700 font-bold">{totalRoomCount} rooms combined</p>
                                                     </div>
-                                                    <p className="text-xl font-black text-violet-900 font-sans">{fmt(totalCombinedRent)}</p>
+                                                    <p className="text-lg font-black font-mono text-purple-950">{fmt(totalCombinedRent)}</p>
                                                 </div>
                                             </div>
                                         ) : (
                                             <div className="p-3 text-center text-xs text-slate-400 font-medium">
-                                                Single room tenancy. Click "Add Room" if tenant occupies multiple rooms or stores.
+                                                Single room tenancy. Click &quot;Add Room&quot; to attach additional rooms or stores.
                                             </div>
-                                        )}
-
-                                {/* ── COMRADE / ROOM-SHARING SECTION ── */}
-                                <div className="rounded-2xl border-2 border-amber-200 overflow-hidden bg-white shadow-sm transition-all">
-                                    <div className="px-4 py-3 bg-amber-50/80 border-b border-amber-200 flex items-center justify-between">
-                                        <label className="flex items-center gap-3 cursor-pointer select-none">
-                                            <input
-                                                type="checkbox"
-                                                checked={comradeEnabled}
-                                                onChange={e => {
-                                                    const checked = e.target.checked;
-                                                    setComradeEnabled(checked);
-                                                    if (checked && comrades.length === 0) {
-                                                        setComrades([{ name: '', phone: '', amount: '1000', start_month: currentMonth }]);
-                                                    }
-                                                }}
-                                                className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 border-slate-300 cursor-pointer"
-                                            />
-                                            <div className="flex items-center gap-2">
-                                                <span className="text-base">🤝</span>
-                                                <div>
-                                                    <span className="text-xs font-black text-amber-950 uppercase tracking-wider block">
-                                                        Room Sharing / Comrade (Multiple Students)
-                                                    </span>
-                                                    <span className="text-[10px] text-amber-700 font-medium">
-                                                        Check to add room-mate and added rent surcharge
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        </label>
-
-                                        {comradeEnabled && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setComrades(prev => [...prev, { name: '', phone: '', amount: '1000', start_month: currentMonth }])}
-                                                className="px-3 py-1 rounded-xl text-xs font-black text-white bg-amber-600 hover:bg-amber-700 transition flex items-center gap-1 shadow-sm"
-                                            >
-                                                <FiPlus size={12} /> Add Another Comrade
-                                            </button>
                                         )}
                                     </div>
 
-                                    {comradeEnabled ? (
-                                        <div className="p-4 space-y-3 bg-amber-50/20">
-                                            {/* Live Rent Banner */}
-                                            <div className="p-3 rounded-xl bg-amber-100/70 border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-amber-950">
-                                                <div className="flex items-center gap-2">
-                                                    <span>💡</span>
-                                                    <span>
-                                                        Normal Rent: <strong className="font-black">KES {(parseFloat(form.monthly_rent) || 0).toLocaleString()}</strong>
-                                                        {' + '}
-                                                        Added Comrade Rent: <strong className="font-black text-emerald-700">+{fmt(totalComradeAddedRent)}</strong>
+                                    {/* Bright Comrade / Room-Sharing Section */}
+                                    <div className="rounded-2xl border-2 border-amber-300/80 overflow-hidden bg-white shadow-xs transition-all">
+                                        <div className="px-4 py-3 bg-gradient-to-r from-amber-100/80 to-orange-100/70 border-b border-amber-200 flex items-center justify-between">
+                                            <label className="flex items-center gap-3 cursor-pointer select-none">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={comradeEnabled}
+                                                    onChange={e => {
+                                                        const checked = e.target.checked;
+                                                        setComradeEnabled(checked);
+                                                        if (checked && comrades.length === 0) {
+                                                            setComrades([{ name: '', phone: '', amount: '1000', start_month: currentMonth }]);
+                                                        }
+                                                    }}
+                                                    className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 border-slate-300 cursor-pointer"
+                                                />
+                                                <div>
+                                                    <span className="text-xs font-black text-amber-950 uppercase tracking-wider block">
+                                                        Room Sharing / Comrade Surcharges
+                                                    </span>
+                                                    <span className="text-[10px] text-amber-800 font-medium">
+                                                        Enable if extra students share this unit with monthly surcharge
                                                     </span>
                                                 </div>
-                                                <div className="px-2.5 py-1 bg-amber-600 text-white rounded-lg text-xs font-black shadow-sm">
-                                                    Total Room Rent: {fmt((parseFloat(form.monthly_rent) || 0) + totalComradeAddedRent)}
-                                                </div>
-                                            </div>
+                                            </label>
 
-                                            {comrades.map((comrade, idx) => (
-                                                <div key={idx} className="p-3 rounded-2xl bg-white border border-amber-200 shadow-sm">
-                                                    <div className="flex items-center justify-between mb-2">
-                                                        <span className="text-[10px] font-black text-amber-800 uppercase tracking-wider">
-                                                            Comrade #{idx + 1}
-                                                        </span>
-                                                        {comrades.length > 1 && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => setComrades(prev => prev.filter((_, i) => i !== idx))}
-                                                                className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 border border-rose-200 transition"
-                                                                title="Remove comrade"
-                                                            >
-                                                                <FiTrash2 size={11} />
-                                                            </button>
-                                                        )}
-                                                    </div>
-                                                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                                                        <div>
-                                                            <label className="text-[9px] font-bold text-amber-900 uppercase block mb-1">Comrade Full Name</label>
-                                                            <input
-                                                                type="text"
-                                                                value={comrade.name}
-                                                                onChange={e => setComrades(prev => prev.map((item, i) => i === idx ? { ...item, name: e.target.value } : item))}
-                                                                className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:border-amber-500 transition"
-                                                                placeholder="e.g. Brian Kiprop"
-                                                            />
-                                                        </div>
-                                                        <div>
-                                                            <label className="text-[9px] font-bold text-amber-900 uppercase block mb-1">Phone Number</label>
-                                                            <input
-                                                                type="text"
-                                                                value={comrade.phone}
-                                                                onChange={e => setComrades(prev => prev.map((item, i) => i === idx ? { ...item, phone: e.target.value } : item))}
-                                                                className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:border-amber-500 transition"
-                                                                placeholder="07XXXXXXXX"
-                                                            />
-                                                        </div>
-                                                        <div>
-                                                            <label className="text-[9px] font-bold text-amber-900 uppercase block mb-1">Added Amount (KES)</label>
-                                                            <input
-                                                                type="number"
-                                                                value={comrade.amount}
-                                                                onChange={e => setComrades(prev => prev.map((item, i) => i === idx ? { ...item, amount: e.target.value } : item))}
-                                                                className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:border-amber-500 transition"
-                                                                placeholder="e.g. 1000"
-                                                            />
-                                                        </div>
-                                                        <div>
-                                                            <label className="text-[9px] font-black text-amber-900 uppercase block mb-1">Beginning Month *</label>
-                                                            <input
-                                                                type="month"
-                                                                value={comrade.start_month || currentMonth}
-                                                                onChange={e => setComrades(prev => prev.map((item, i) => i === idx ? { ...item, start_month: e.target.value } : item))}
-                                                                className="w-full px-2.5 py-2 bg-amber-50/70 border border-amber-300 rounded-xl text-xs font-black text-amber-950 focus:bg-white focus:border-amber-500 transition cursor-pointer"
-                                                                title="Month this comrade joined — surcharge only applies from this month forward"
-                                                            />
-                                                        </div>
-                                                    </div>
-                                                    <div className="mt-2.5 pt-2 border-t border-amber-100 flex flex-wrap items-center justify-between gap-1 text-[10px] text-amber-900">
-                                                        <span className="font-bold flex items-center gap-1">
-                                                            <span>📅</span> Surcharge (+KES {(parseFloat(comrade.amount) || 0).toLocaleString()}) applies from <strong>{comrade.start_month || currentMonth}</strong> onwards
-                                                        </span>
-                                                        <span className="text-amber-700/80 font-medium text-[10px]">
-                                                            Bills before {comrade.start_month || currentMonth} keep normal rent ({fmt(parseFloat(form.monthly_rent) || 0)})
-                                                        </span>
+                                            {comradeEnabled && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setComrades(prev => [...prev, { name: '', phone: '', amount: '1000', start_month: currentMonth }])}
+                                                    className="px-3 py-1 rounded-full text-xs font-black text-white bg-amber-600 hover:bg-amber-700 transition flex items-center gap-1 shadow-xs"
+                                                >
+                                                    <FiPlus size={12} /> Add Comrade
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        {comradeEnabled ? (
+                                            <div className="p-4 space-y-3 bg-amber-50/25">
+                                                <div className="p-3 rounded-xl bg-amber-100/80 border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-amber-950">
+                                                    <span>
+                                                        Base: <strong>KES {(parseFloat(form.monthly_rent) || 0).toLocaleString()}</strong> + Surcharge:{' '}
+                                                        <strong className="text-emerald-700">+{fmt(totalComradeAddedRent)}</strong>
+                                                    </span>
+                                                    <div className="px-3 py-1 bg-amber-600 text-white rounded-full text-xs font-black shadow-xs">
+                                                        Total Room Rent: {fmt((parseFloat(form.monthly_rent) || 0) + totalComradeAddedRent)}
                                                     </div>
                                                 </div>
-                                            ))}
-                                        </div>
-                                    ) : (
-                                        <div className="p-3 text-center text-xs text-slate-400 font-medium">
-                                            Single occupancy (Normal rent applies: {fmt(parseFloat(form.monthly_rent) || 0)}). Check box above if students will share this room.
-                                        </div>
-                                    )}
-                                </div>
+
+                                                {comrades.map((comrade, idx) => (
+                                                    <div key={idx} className="p-3 rounded-2xl bg-white border border-amber-200 shadow-xs">
+                                                        <div className="flex items-center justify-between mb-2">
+                                                            <span className="text-[10px] font-black text-amber-800 uppercase tracking-wider">
+                                                                Comrade #{idx + 1}
+                                                            </span>
+                                                            {comrades.length > 1 && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setComrades(prev => prev.filter((_, i) => i !== idx))}
+                                                                    className="p-1 rounded-full text-rose-500 hover:bg-rose-50 border border-rose-200 transition"
+                                                                >
+                                                                    <FiTrash2 size={11} />
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                                                            <div>
+                                                                <label className="text-[9px] font-black text-amber-900 uppercase block mb-1">Full Name</label>
+                                                                <input
+                                                                    type="text"
+                                                                    value={comrade.name}
+                                                                    onChange={e => setComrades(prev => prev.map((item, i) => i === idx ? { ...item, name: e.target.value } : item))}
+                                                                    className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:border-amber-500 transition"
+                                                                    placeholder="Brian Kiprop"
+                                                                />
+                                                            </div>
+                                                            <div>
+                                                                <label className="text-[9px] font-black text-amber-900 uppercase block mb-1">Phone</label>
+                                                                <input
+                                                                    type="text"
+                                                                    value={comrade.phone}
+                                                                    onChange={e => setComrades(prev => prev.map((item, i) => i === idx ? { ...item, phone: e.target.value } : item))}
+                                                                    className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:border-amber-500 transition"
+                                                                    placeholder="07XXXXXXXX"
+                                                                />
+                                                            </div>
+                                                            <div>
+                                                                <label className="text-[9px] font-black text-amber-900 uppercase block mb-1">Surcharge (KES)</label>
+                                                                <input
+                                                                    type="number"
+                                                                    value={comrade.amount}
+                                                                    onChange={e => setComrades(prev => prev.map((item, i) => i === idx ? { ...item, amount: e.target.value } : item))}
+                                                                    className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:border-amber-500 transition"
+                                                                    placeholder="1000"
+                                                                />
+                                                            </div>
+                                                            <div>
+                                                                <label className="text-[9px] font-black text-amber-900 uppercase block mb-1">Start Month *</label>
+                                                                <input
+                                                                    type="month"
+                                                                    value={comrade.start_month || currentMonth}
+                                                                    onChange={e => setComrades(prev => prev.map((item, i) => i === idx ? { ...item, start_month: e.target.value } : item))}
+                                                                    className="w-full px-2.5 py-2 bg-amber-50 border border-amber-300 rounded-xl text-xs font-black text-amber-950 focus:bg-white transition cursor-pointer"
+                                                                />
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <div className="p-3 text-center text-xs text-slate-400 font-medium">
+                                                Single occupancy ({fmt(parseFloat(form.monthly_rent) || 0)}/mo). Tick checkbox if shared.
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                             )}
@@ -1875,84 +2078,70 @@ export default function TenantsPage() {
                             {/* Step 3: Billing & Arrears Anchor */}
                             {modalStep === 'billing' && (
                                 <div className="space-y-4">
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                    <div className="p-4 rounded-2xl bg-gradient-to-br from-purple-50/80 via-white to-fuchsia-50/70 border border-purple-200 shadow-xs grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                                         <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">Move-In Date *</label>
+                                            <label className="text-xs font-black text-purple-950 mb-1.5 block">Move-In Date *</label>
                                             <input
                                                 type="date"
                                                 value={form.move_in_date}
                                                 onChange={e => setForm({ ...form, move_in_date: e.target.value, billing_start_month: e.target.value.slice(0, 7) })}
-                                                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:bg-white focus:border-indigo-500 transition"
+                                                className="w-full px-4 py-2.5 bg-white border-2 border-purple-200 rounded-2xl text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-purple-500 transition"
                                             />
                                         </div>
 
                                         <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">⚡ Billing Start Month *</label>
+                                            <label className="text-xs font-black text-purple-950 mb-1.5 block">Billing Start Month *</label>
                                             <input
                                                 type="month"
                                                 value={form.billing_start_month}
                                                 onChange={e => setForm({ ...form, billing_start_month: e.target.value })}
-                                                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:bg-white focus:border-indigo-500 transition"
+                                                className="w-full px-4 py-2.5 bg-white border-2 border-fuchsia-200 rounded-2xl text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-fuchsia-500 transition"
                                             />
                                         </div>
                                     </div>
 
                                     {form.move_in_date && form.move_in_date < today && (
-                                        <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-[11px] text-amber-900 font-bold">
-                                            ⚡ Backdated Move-In: ARMS will auto-generate all monthly bills from {form.billing_start_month} to now!
+                                        <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-900 font-bold">
+                                            Backdated Move-In: ARMS will generate all monthly bills from {form.billing_start_month} through {currentMonth}.
                                         </div>
                                     )}
 
-                                    {/* Real-time Admission Rent Proration & Penalty Exemption Banner */}
                                     {moveInProration && moveInProration.isProrated ? (
-                                        <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 border border-emerald-300 text-xs space-y-2 shadow-sm">
+                                        <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-50 via-teal-50 to-cyan-50 border border-emerald-300 text-xs space-y-2 shadow-xs">
                                             <div className="flex items-center justify-between">
-                                                <span className="font-black text-emerald-950 flex items-center gap-1.5 text-xs sm:text-sm">
-                                                    📅 Admission Prorated Rent (Day {moveInProration.moveInDay} Onwards)
+                                                <span className="font-black text-emerald-950 text-xs sm:text-sm">
+                                                    Admission Prorated Rent (Day {moveInProration.moveInDay} Onwards)
                                                 </span>
-                                                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-700 text-white uppercase tracking-wider">
-                                                    Prorated
+                                                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-600 text-white uppercase">
+                                                    Prorated + Penalty Exempt
                                                 </span>
                                             </div>
-                                            <p className="text-[11px] text-emerald-900 font-semibold leading-relaxed">
-                                                Tenant admitted on the <strong>{moveInProration.moveInDay}th</strong> of the month (6th onwards). Strictly for the admission month (<strong>{form.billing_start_month || form.move_in_date.slice(0, 7)}</strong>), rent is charged strictly per day:
-                                            </p>
-                                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 font-bold text-[11px] text-slate-800">
-                                                <div className="bg-white/90 p-2 rounded-xl border border-emerald-200">
-                                                    <span className="text-[10px] text-slate-500 block">Staying to End-Month</span>
-                                                    <span className="text-slate-800 font-black">{moveInProration.daysStaying} / {moveInProration.daysInMonth} days</span>
+                                            <div className="grid grid-cols-3 gap-2 pt-1">
+                                                <div className="bg-white/95 p-2.5 rounded-xl border border-emerald-200">
+                                                    <span className="text-[10px] text-slate-500 block font-bold">Days Staying</span>
+                                                    <span className="font-black text-slate-900">{moveInProration.daysStaying} / {moveInProration.daysInMonth} days</span>
                                                 </div>
-                                                <div className="bg-white/90 p-2 rounded-xl border border-emerald-200">
-                                                    <span className="text-[10px] text-slate-500 block">Daily Rent Rate</span>
-                                                    <span className="text-slate-800 font-black">KES {Math.round(moveInProration.dailyRate).toLocaleString()}/day</span>
+                                                <div className="bg-white/95 p-2.5 rounded-xl border border-emerald-200">
+                                                    <span className="text-[10px] text-slate-500 block font-bold">Daily Rate</span>
+                                                    <span className="font-black font-mono text-slate-900">KES {Math.round(moveInProration.dailyRate).toLocaleString()}/d</span>
                                                 </div>
-                                                <div className="bg-white/90 p-2 rounded-xl border border-emerald-200 col-span-2 sm:col-span-1">
-                                                    <span className="text-[10px] text-slate-500 block">Move-In Month Rent</span>
-                                                    <span className="text-emerald-700 font-black text-sm">KES {moveInProration.rentAmount.toLocaleString()}</span>
-                                                </div>
-                                            </div>
-                                            <div className="p-2 rounded-xl bg-white/70 border border-emerald-200/80 flex items-start gap-2 text-[11px]">
-                                                <span className="text-sm">🛡️</span>
-                                                <div>
-                                                    <strong className="text-emerald-950 font-black">Zero Late Penalty Guaranteed:</strong>
-                                                    <p className="text-emerald-800 text-[10px] leading-tight mt-0.5">
-                                                        Tenant was admitted after the 5th due date, so <strong>NO late penalty</strong> will be charged on this move-in month. Following months will bill standard full monthly rent (KES {totalCombinedRent.toLocaleString()}).
-                                                    </p>
+                                                <div className="bg-white/95 p-2.5 rounded-xl border border-emerald-200">
+                                                    <span className="text-[10px] text-slate-500 block font-bold">1st Month Rent</span>
+                                                    <span className="font-black font-mono text-emerald-700 text-sm">KES {moveInProration.rentAmount.toLocaleString()}</span>
                                                 </div>
                                             </div>
                                         </div>
                                     ) : moveInProration ? (
-                                        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-700 font-semibold flex items-center justify-between">
-                                            <span>📅 Standard Monthly Billing (Admitted 1st–5th: Standard full month rent KES {totalCombinedRent.toLocaleString()} applies).</span>
-                                            <span className="text-[10px] font-bold text-slate-500">Normal 10% penalty past 5th</span>
+                                        <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-200 text-xs text-blue-900 font-bold flex items-center justify-between">
+                                            <span>Standard Monthly Billing (KES {totalCombinedRent.toLocaleString()}/mo)</span>
+                                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-white text-blue-700 border border-blue-200">1st–5th Admission</span>
                                         </div>
                                     ) : null}
 
-                                    {/* Vacation Toggle */}
-                                    <div className="p-4 rounded-2xl border border-violet-200 bg-violet-50/40 flex items-center justify-between">
+                                    <div className="p-4 rounded-2xl border-2 border-violet-200 bg-gradient-to-r from-violet-50/80 to-indigo-50/70 flex items-center justify-between">
                                         <div>
-                                            <p className="text-xs font-black text-violet-900">🏖️ Student Vacation Mode</p>
-                                            <p className="text-[10px] text-violet-700">50% discount during university vacation months (May–August)</p>
+                                            <p className="text-xs font-black text-violet-950">Student Vacation Mode (50% Half-Rent)</p>
+                                            <p className="text-[10.5px] text-violet-700 font-medium">Applies 50% rate across May, June, July &amp; August</p>
                                         </div>
                                         <button
                                             type="button"
@@ -1961,37 +2150,34 @@ export default function TenantsPage() {
                                                 form.is_on_vacation ? 'bg-violet-600 justify-end' : 'bg-slate-300 justify-start'
                                             }`}
                                         >
-                                            <div className="w-5 h-5 rounded-full bg-white shadow-sm flex items-center justify-center text-[10px]">
-                                                {form.is_on_vacation ? '🏖️' : '🏠'}
-                                            </div>
+                                            <div className="w-5 h-5 rounded-full bg-white shadow-sm" />
                                         </button>
                                     </div>
 
-                                    {/* Initial Move-In Payment & Real-Time Simulation */}
-                                    <div>
-                                        <label className="text-xs font-bold text-slate-700 mb-1 block">
-                                            💰 {editItem ? 'Move-In Payment' : 'Initial Move-In Payment (KES)'}
+                                    <div className="p-4 rounded-2xl bg-white border-2 border-emerald-200/80">
+                                        <label className="text-xs font-black text-emerald-950 mb-1.5 block">
+                                            {editItem ? 'Move-In Payment Amount (KES)' : 'Initial Move-In Payment Received (KES)'}
                                         </label>
                                         <input
                                             type="number"
                                             value={form.initial_payment}
                                             onChange={e => setForm({ ...form, initial_payment: e.target.value })}
-                                            className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-black text-slate-800 focus:outline-none focus:bg-white focus:border-indigo-500 transition"
-                                            placeholder="Amount paid at registration (optional)"
+                                            className="w-full px-4 py-2.5 bg-emerald-50/40 border border-emerald-200 rounded-2xl text-xs sm:text-sm font-mono font-black text-slate-900 focus:outline-none focus:bg-white focus:border-emerald-500 transition"
+                                            placeholder="Amount paid on move-in (optional)"
                                         />
                                     </div>
                                 </div>
                             )}
 
-                            {/* Step 4: Digital Agreement & Emergency */}
+                            {/* Step 4: Agreement, Emergency & Notes */}
                             {modalStep === 'agreement' && (
                                 <div className="space-y-4">
                                     {!editItem && (
-                                        <div className="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/40 space-y-3">
+                                        <div className="p-4 rounded-2xl border-2 border-indigo-200 bg-gradient-to-r from-indigo-50/80 to-sky-50/80 space-y-3">
                                             <div className="flex items-center justify-between">
                                                 <div>
-                                                    <p className="text-xs font-black text-indigo-900">📋 Issue Digital Tenancy Agreement</p>
-                                                    <p className="text-[10px] text-indigo-700">Tenant signs digitally inside the ARMS Mobile App</p>
+                                                    <p className="text-xs font-black text-indigo-950">Issue Digital Tenancy Agreement</p>
+                                                    <p className="text-[10.5px] text-indigo-700 font-medium">Tenant receives &amp; signs agreement inside the ARMS Mobile App</p>
                                                 </div>
                                                 <button
                                                     type="button"
@@ -2007,7 +2193,7 @@ export default function TenantsPage() {
                                             {agreementForm.issue && (
                                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                                                     <div>
-                                                        <label className="text-[10px] font-bold text-indigo-800 mb-1 block">Lease Start</label>
+                                                        <label className="text-[10px] font-black text-indigo-800 mb-1 block">Lease Start</label>
                                                         <input
                                                             type="date"
                                                             value={agreementForm.lease_start_date}
@@ -2016,7 +2202,7 @@ export default function TenantsPage() {
                                                         />
                                                     </div>
                                                     <div>
-                                                        <label className="text-[10px] font-bold text-indigo-800 mb-1 block">Lease End (Optional)</label>
+                                                        <label className="text-[10px] font-black text-indigo-800 mb-1 block">Lease End (Optional)</label>
                                                         <input
                                                             type="date"
                                                             value={agreementForm.lease_end_date}
@@ -2029,33 +2215,33 @@ export default function TenantsPage() {
                                         </div>
                                     )}
 
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                    <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-50/75 via-white to-rose-50/60 border border-amber-200 shadow-xs grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                                         <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">Emergency Contact Name</label>
+                                            <label className="text-xs font-black text-amber-950 mb-1.5 block">Emergency Contact Name</label>
                                             <input
                                                 value={form.emergency_contact}
                                                 onChange={e => setForm({ ...form, emergency_contact: e.target.value })}
-                                                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm text-slate-800 focus:outline-none focus:bg-white focus:border-indigo-500 transition"
+                                                className="w-full px-4 py-2.5 bg-white border-2 border-amber-200/80 rounded-2xl text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:border-amber-500 transition"
                                                 placeholder="Next of kin or guardian"
                                             />
                                         </div>
 
                                         <div>
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">Emergency Phone</label>
+                                            <label className="text-xs font-black text-amber-950 mb-1.5 block">Emergency Phone</label>
                                             <input
                                                 value={form.emergency_phone}
                                                 onChange={e => setForm({ ...form, emergency_phone: e.target.value })}
-                                                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm text-slate-800 focus:outline-none focus:bg-white focus:border-indigo-500 transition"
+                                                className="w-full px-4 py-2.5 bg-white border-2 border-amber-200/80 rounded-2xl text-xs sm:text-sm font-mono font-bold text-slate-900 focus:outline-none focus:border-amber-500 transition"
                                                 placeholder="07XXXXXXXX"
                                             />
                                         </div>
 
                                         <div className="sm:col-span-2">
-                                            <label className="text-xs font-bold text-slate-700 mb-1 block">Landlord Memo / Notes</label>
+                                            <label className="text-xs font-black text-amber-950 mb-1.5 block">Landlord Memo / Notes</label>
                                             <textarea
                                                 value={form.notes}
                                                 onChange={e => setForm({ ...form, notes: e.target.value })}
-                                                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs text-slate-800 focus:outline-none focus:bg-white focus:border-indigo-500 transition"
+                                                className="w-full px-4 py-2.5 bg-white border-2 border-rose-200/70 rounded-2xl text-xs font-semibold text-slate-900 focus:outline-none focus:border-rose-400 transition"
                                                 rows={2}
                                                 placeholder="Special remarks, vehicle registration, pet permissions…"
                                             />
@@ -2065,11 +2251,12 @@ export default function TenantsPage() {
                             )}
                         </div>
 
-                        {/* Modal Footer */}
-                        <div className="p-4 sm:p-5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+                        {/* Vibrant Aurora Modal Footer */}
+                        <div className="px-6 py-4 border-t border-indigo-100 bg-gradient-to-r from-[#f8faff] via-white to-[#ecfdf5]/60 flex items-center justify-between gap-3">
                             <button
+                                type="button"
                                 onClick={() => setShowModal(false)}
-                                className="px-4 py-2.5 rounded-2xl border border-slate-200 text-xs font-black text-slate-600 hover:bg-slate-100 transition"
+                                className="px-4 py-2.5 rounded-full border border-slate-200 bg-white text-xs font-black text-slate-700 hover:bg-slate-100 transition"
                             >
                                 Cancel
                             </button>
@@ -2083,24 +2270,26 @@ export default function TenantsPage() {
                                             const idx = steps.indexOf(modalStep);
                                             setModalStep(steps[idx + 1]);
                                         }}
-                                        className="px-4 py-2.5 rounded-2xl bg-slate-200 hover:bg-slate-300 text-xs font-black text-slate-700 transition"
+                                        className="inline-flex items-center gap-1 px-4 py-2.5 rounded-full bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-xs font-black text-indigo-800 transition"
                                     >
-                                        Next Step →
+                                        <span>Next Step</span>
+                                        <LuChevronRight size={13} />
                                     </button>
                                 )}
 
                                 <button
+                                    type="button"
                                     onClick={handleSave}
                                     disabled={saving || issuingAgreement}
-                                    className="flex items-center gap-2 px-6 py-2.5 rounded-2xl text-xs font-black text-white transition shadow-lg hover:scale-[1.02] active:scale-95 disabled:opacity-60"
+                                    className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-black text-white transition shadow-lg hover:scale-[1.02] active:scale-95 disabled:opacity-60"
                                     style={{
                                         background: editItem
-                                            ? 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)'
-                                            : 'linear-gradient(135deg, #059669 0%, #0d9488 100%)',
+                                            ? 'linear-gradient(95deg, #4f46e5 0%, #7c3aed 60%, #06b6d4 100%)'
+                                            : 'linear-gradient(95deg, #059669 0%, #0d9488 55%, #2563eb 100%)',
                                     }}
                                 >
-                                    <FiSave size={15} />
-                                    {saving ? 'Saving Record…' : editItem ? '💾 Update Tenant' : '✅ Register Tenant'}
+                                    <FiSave size={14} />
+                                    <span>{saving ? 'Saving…' : editItem ? 'Update Tenant' : 'Register Tenant'}</span>
                                 </button>
                             </div>
                         </div>
@@ -2109,126 +2298,127 @@ export default function TenantsPage() {
             )}
 
             {/* ══════════════════════════════════════════════════════════════════════
-                12. TENANT DOSSIER & STATEMENT MODAL
+                12. EXECUTIVE AURORA TENANT DOSSIER & PDF STATEMENT MODAL
             ══════════════════════════════════════════════════════════════════════ */}
             {dossierTenant && (
                 <div
-                    className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-md p-4 animate-fadeIn"
+                    className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-md p-3 sm:p-4 animate-fadeIn"
                     onClick={() => setDossierTenant(null)}
                 >
                     <div
-                        className="bg-white rounded-3xl shadow-2xl border border-slate-100 w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col font-sans"
+                        className="bg-white rounded-[28px] shadow-[0_28px_80px_rgba(7,27,69,0.42)] border border-white/80 w-full max-w-3xl overflow-hidden max-h-[92vh] flex flex-col font-sans"
                         onClick={e => e.stopPropagation()}
                     >
-                        {/* Header */}
                         <div
                             className="px-6 py-5 flex items-center justify-between text-white relative overflow-hidden"
-                            style={{ background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)' }}
+                            style={{ background: 'linear-gradient(125deg, #071b45 0%, #4f46e5 55%, #059669 100%)' }}
                         >
-                            <div className="flex items-center gap-3 relative z-10">
-                                <TenantAvatar name={dossierTenant.tenant_name} status={dossierTenant.status} size={46} />
-                                <div>
-                                    <h2 className="text-lg font-black tracking-tight">{dossierTenant.tenant_name}</h2>
-                                    <p className="text-xs text-white/80">🏠 {dossierTenant.arms_units?.unit_name} · 📍 {dossierTenant.arms_locations?.location_name}</p>
+                            <div className="flex items-center gap-3.5 relative z-10 min-w-0">
+                                <TenantAvatar name={dossierTenant.tenant_name} status={dossierTenant.status} size={48} />
+                                <div className="min-w-0">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="px-2.5 py-0.5 rounded-full bg-white/20 border border-white/30 text-[10px] font-mono font-black">
+                                            TEN-{String(dossierTenant.tenant_id).padStart(4, '0')}
+                                        </span>
+                                        <h2 className="text-lg font-black tracking-tight truncate">{dossierTenant.tenant_name}</h2>
+                                    </div>
+                                    <p className="text-xs text-cyan-100 font-medium mt-0.5 truncate">
+                                        {dossierTenant.arms_units?.unit_name || 'No Unit'} · {dossierTenant.arms_locations?.location_name || 'Unassigned'}
+                                    </p>
                                 </div>
                             </div>
                             <button
+                                type="button"
                                 onClick={() => setDossierTenant(null)}
-                                className="p-2 rounded-xl bg-white/20 hover:bg-white/30 text-white transition relative z-10"
+                                className="w-9 h-9 rounded-full bg-white/20 hover:bg-white/35 border border-white/30 text-white flex items-center justify-center transition relative z-10 shrink-0"
                             >
                                 <FiX size={18} />
                             </button>
                         </div>
 
-                        {/* Dossier Body */}
                         {(() => {
                             const dossierComrades = parseComradesFromNotes(dossierTenant.notes);
                             const totalComradeSurcharge = dossierComrades.reduce((s, c) => s + (c.amount || 0), 0);
                             const dossierBaseRent = Math.max(0, (dossierTenant.monthly_rent || 0) - totalComradeSurcharge);
                             const dossierCurrentRent = getTenantMonthlyRentForMonth(dossierTenant.monthly_rent || 0, dossierTenant.notes, currentMonth);
                             const dtDetails = tenantDetails[dossierTenant.tenant_id];
+                            const currentBal = tenantBalances[dossierTenant.tenant_id] ?? dossierTenant.balance ?? 0;
 
                             return (
-                                <div className="p-6 space-y-4 overflow-y-auto">
-                                    {/* Key Stats Row */}
+                                <div className="p-6 space-y-4 overflow-y-auto bg-gradient-to-b from-white to-[#f8faff]">
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                                        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
-                                            <p className="text-[10px] font-black text-slate-400 uppercase">
-                                                {dossierComrades.length > 0 ? 'Base Rent (Solo)' : 'Monthly Base Rent'}
+                                        <div className="p-3.5 rounded-2xl bg-gradient-to-br from-blue-50 to-indigo-50/70 border border-blue-200">
+                                            <p className="text-[10px] font-black text-blue-700 uppercase">
+                                                {dossierComrades.length > 0 ? 'Base Rent (Solo)' : 'Monthly Rent'}
                                             </p>
-                                            <p className="text-sm font-black text-slate-900 mt-0.5">{fmt(dossierBaseRent)}</p>
+                                            <p className="text-sm font-black font-mono text-slate-900 mt-0.5">{fmt(dossierBaseRent)}</p>
                                             {dossierComrades.length > 0 && (
                                                 <p className="text-[10px] font-bold text-amber-700 mt-0.5">
-                                                    +{fmt(totalComradeSurcharge)} com ({fmt(dossierCurrentRent)} now)
+                                                    +{fmt(totalComradeSurcharge)} ({fmt(dossierCurrentRent)})
                                                 </p>
                                             )}
                                         </div>
-                                        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
-                                            <p className="text-[10px] font-black text-slate-400 uppercase">Security Deposit</p>
-                                            <p className="text-sm font-black text-slate-900 mt-0.5">{fmt(dossierTenant.deposit_paid)}</p>
+                                        <div className="p-3.5 rounded-2xl bg-gradient-to-br from-cyan-50 to-sky-50/70 border border-cyan-200">
+                                            <p className="text-[10px] font-black text-cyan-700 uppercase">Deposit Held</p>
+                                            <p className="text-sm font-black font-mono text-slate-900 mt-0.5">{fmt(dossierTenant.deposit_paid)}</p>
                                         </div>
-                                        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
-                                            <p className="text-[10px] font-black text-slate-400 uppercase">Current Balance</p>
-                                            <p className={`text-sm font-black mt-0.5 ${(tenantBalances[dossierTenant.tenant_id] ?? dossierTenant.balance ?? 0) > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-                                                {fmt(tenantBalances[dossierTenant.tenant_id] ?? dossierTenant.balance ?? 0)}
+                                        <div className={`p-3.5 rounded-2xl border ${currentBal > 0 ? 'bg-gradient-to-br from-rose-50 to-orange-50/70 border-rose-200' : 'bg-gradient-to-br from-emerald-50 to-teal-50/70 border-emerald-200'}`}>
+                                            <p className={`text-[10px] font-black uppercase ${currentBal > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>FIFO Balance</p>
+                                            <p className={`text-sm font-black font-mono mt-0.5 ${currentBal > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                                                {fmt(currentBal)}
                                             </p>
                                         </div>
-                                        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
-                                            <p className="text-[10px] font-black text-slate-400 uppercase">App Mobile PIN</p>
-                                            <p className="text-sm font-black text-indigo-600 mt-0.5 font-mono">{dossierTenant.mobile_pin || 'Active'}</p>
+                                        <div className="p-3.5 rounded-2xl bg-gradient-to-br from-purple-50 to-violet-50/70 border border-purple-200">
+                                            <p className="text-[10px] font-black text-purple-700 uppercase">App Mobile PIN</p>
+                                            <p className="text-sm font-black text-purple-800 mt-0.5 font-mono">{dossierTenant.mobile_pin || 'Auto'}</p>
                                         </div>
                                     </div>
 
-                                    {/* Room Sharing Comrades if any */}
                                     {dossierComrades.length > 0 && (
                                         <div className="p-4 rounded-2xl border border-amber-200 bg-amber-50/40 space-y-2">
                                             <div className="flex items-center justify-between">
-                                                <p className="text-xs font-black text-amber-900 uppercase tracking-wider flex items-center gap-1.5">
-                                                    <span>🤝</span> Room Sharing Comrades ({dossierComrades.length})
+                                                <p className="text-xs font-black text-amber-900 uppercase tracking-wider">
+                                                    Room Sharing Comrades ({dossierComrades.length})
                                                 </p>
-                                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-200 text-amber-900">
+                                                <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-900">
                                                     Total Surcharge: +{fmt(totalComradeSurcharge)}/mo
                                                 </span>
                                             </div>
                                             <div className="space-y-2">
                                                 {dossierComrades.map((c, i) => (
-                                                    <div key={i} className="p-2.5 rounded-xl bg-white border border-amber-200 text-xs flex flex-wrap items-center justify-between gap-2 shadow-sm">
+                                                    <div key={i} className="p-2.5 rounded-xl bg-white border border-amber-200 text-xs flex flex-wrap items-center justify-between gap-2 shadow-xs">
                                                         <div>
                                                             <p className="font-black text-slate-900">{c.name || `Comrade #${i + 1}`}</p>
-                                                            <p className="text-[10px] text-slate-500 font-medium">📞 {c.phone || 'No phone'}</p>
+                                                            <p className="text-[10px] text-slate-500 font-medium">{c.phone || 'No phone'}</p>
                                                         </div>
                                                         <div className="text-right">
-                                                            <span className="inline-block px-2 py-0.5 rounded-md font-black text-amber-800 bg-amber-100 text-xs">
+                                                            <span className="inline-block px-2 py-0.5 rounded-full font-black text-amber-800 bg-amber-100 text-xs">
                                                                 +{fmt(c.amount)}/mo
                                                             </span>
                                                             <p className="text-[10px] font-bold text-slate-500 mt-0.5">
-                                                                Effective from: <strong className="text-amber-900">{c.start_month || 'Move-in'}</strong>
+                                                                From {c.start_month || 'Move-in'}
                                                             </p>
                                                         </div>
                                                     </div>
                                                 ))}
                                             </div>
-                                            <p className="text-[10px] text-amber-800/80 font-medium pt-1">
-                                                💡 Rent prior to comrade start month is calculated at base rate ({fmt(dossierBaseRent)}). Surcharge only applies from the beginning month onwards.
-                                            </p>
                                         </div>
                                     )}
 
-                                    {/* Contact Details */}
-                                    <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2 text-xs">
-                                        <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                    <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-2 text-xs shadow-xs">
+                                        <div className="flex justify-between py-1 border-b border-slate-100">
                                             <span className="text-slate-500 font-bold">Mobile Phone</span>
-                                            <span className="font-black text-slate-800">{dossierTenant.phone || '—'}</span>
+                                            <span className="font-mono font-black text-slate-800">{dossierTenant.phone || '—'}</span>
                                         </div>
-                                        <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <div className="flex justify-between py-1 border-b border-slate-100">
                                             <span className="text-slate-500 font-bold">National ID / Passport</span>
-                                            <span className="font-black text-slate-800">{dossierTenant.id_number || '—'}</span>
+                                            <span className="font-mono font-black text-slate-800">{dossierTenant.id_number || '—'}</span>
                                         </div>
-                                        <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <div className="flex justify-between py-1 border-b border-slate-100">
                                             <span className="text-slate-500 font-bold">Email Address</span>
                                             <span className="font-black text-slate-800">{dossierTenant.email || '—'}</span>
                                         </div>
-                                        <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <div className="flex justify-between py-1 border-b border-slate-100">
                                             <span className="text-slate-500 font-bold">Move-In Date</span>
                                             <span className="font-black text-slate-800">{dossierTenant.move_in_date || '—'}</span>
                                         </div>
@@ -2238,27 +2428,25 @@ export default function TenantsPage() {
                                         </div>
                                     </div>
 
-                                    {/* Multi-Room Units if any */}
                                     {tenantUnitsMap[dossierTenant.tenant_id]?.length > 1 && (
                                         <div className="p-4 rounded-2xl border border-purple-200 bg-purple-50/40">
-                                            <p className="text-xs font-black text-purple-900 uppercase tracking-wider mb-2">🏢 Multi-Room Portfolio</p>
+                                            <p className="text-xs font-black text-purple-900 uppercase tracking-wider mb-2">Multi-Room Portfolio</p>
                                             <div className="space-y-1.5">
                                                 {tenantUnitsMap[dossierTenant.tenant_id].map((tu: any, i: number) => (
                                                     <div key={i} className="flex items-center justify-between text-xs bg-white p-2 rounded-xl border border-purple-100">
                                                         <span className="font-bold text-slate-800">{tu.arms_units?.unit_name || `Unit ${tu.unit_id}`} {tu.is_primary ? '(Primary)' : ''}</span>
-                                                        <span className="font-black text-purple-700">{fmt(tu.custom_rent)}/mo</span>
+                                                        <span className="font-black font-mono text-purple-700">{fmt(tu.custom_rent)}/mo</span>
                                                     </div>
                                                 ))}
                                             </div>
                                         </div>
                                     )}
 
-                                    {/* Monthly Ledger Breakdown */}
                                     {dtDetails?.allMonths && dtDetails.allMonths.length > 0 && (
-                                        <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2">
+                                        <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-2 shadow-xs">
                                             <div className="flex items-center justify-between">
-                                                <p className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-                                                    <span>📅</span> Monthly Rent & Payment Ledger
+                                                <p className="text-xs font-black text-slate-900 uppercase tracking-wider">
+                                                    Monthly Rent &amp; FIFO Payment Ledger
                                                 </p>
                                                 <span className="text-[10px] font-bold text-slate-500">
                                                     {dtDetails.allMonths.length} total months
@@ -2266,11 +2454,11 @@ export default function TenantsPage() {
                                             </div>
                                             <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
                                                 {dtDetails.allMonths.slice().reverse().map((m: any, idx: number) => (
-                                                    <div key={idx} className="p-2.5 rounded-xl bg-white border border-slate-200/80 flex items-center justify-between text-xs shadow-xs">
+                                                    <div key={idx} className="p-2.5 rounded-xl bg-[#f8fbff] border border-slate-200/80 flex items-center justify-between text-xs">
                                                         <div className="flex items-center gap-2">
                                                             <span className="font-mono font-bold text-slate-700">{m.month}</span>
                                                             {m.isVacation && (
-                                                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-700">🏖️ Vac</span>
+                                                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-700">Vac 50%</span>
                                                             )}
                                                             <span className="text-slate-500 text-[11px]">Rent: <strong>{fmt(m.rent)}</strong></span>
                                                             {m.paid > 0 && (
@@ -2278,7 +2466,7 @@ export default function TenantsPage() {
                                                             )}
                                                         </div>
                                                         <div className="flex items-center gap-2">
-                                                            <span className={`font-black ${m.balance > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                                                            <span className={`font-black font-mono ${m.balance > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
                                                                 Bal: {fmt(m.balance)}
                                                             </span>
                                                             <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
@@ -2294,33 +2482,48 @@ export default function TenantsPage() {
                                         </div>
                                     )}
 
-                                    {/* Direct Actions inside Dossier */}
-                                    <div className="flex items-center gap-2 pt-2">
+                                    <div className="flex items-center flex-wrap gap-2 pt-2">
                                         {dossierTenant.phone && (
                                             <a
                                                 href={`https://wa.me/${dossierTenant.phone.replace(/^0/, '254').replace(/[^0-9]/g, '')}`}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
-                                                className="flex-1 py-2.5 rounded-2xl text-center text-xs font-black text-white shadow-sm flex items-center justify-center gap-1.5"
+                                                className="flex-1 min-w-[140px] py-2.5 px-4 rounded-full text-center text-xs font-black text-white shadow-sm flex items-center justify-center gap-1.5"
                                                 style={{ background: 'linear-gradient(135deg, #10b981, #059669)' }}
                                             >
-                                                <span>📱</span> WhatsApp Message
+                                                WhatsApp Message
                                             </a>
                                         )}
                                         <button
+                                            type="button"
+                                            onClick={() => {
+                                                exportSingleTenantStatementPDF({
+                                                    tenant: dossierTenant,
+                                                    folioId: `TEN-${String(dossierTenant.tenant_id).padStart(4, '0')}`,
+                                                    currentRent: dossierCurrentRent,
+                                                    baseRent: dossierBaseRent,
+                                                    depositPaid: Number(dossierTenant.deposit_paid || 0),
+                                                    balance: currentBal,
+                                                    totalPaid: Number(dtDetails?.totalPaidAllTime || 0),
+                                                    months: dtDetails?.allMonths || [],
+                                                    comrades: dossierComrades,
+                                                    orgProfile,
+                                                });
+                                            }}
+                                            className="px-4 py-2.5 rounded-full text-xs font-black text-white shadow-sm flex items-center gap-1.5 transition"
+                                            style={{ background: 'linear-gradient(135deg, #be123c, #7c3aed)' }}
+                                        >
+                                            <FiPrinter size={13} /> PDF Statement
+                                        </button>
+                                        <button
+                                            type="button"
                                             onClick={() => {
                                                 setDossierTenant(null);
                                                 openEdit(dossierTenant);
                                             }}
-                                            className="px-4 py-2.5 rounded-2xl text-xs font-black bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition"
+                                            className="px-4 py-2.5 rounded-full text-xs font-black bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition"
                                         >
-                                            ✏️ Edit Profile
-                                        </button>
-                                        <button
-                                            onClick={() => window.print()}
-                                            className="px-4 py-2.5 rounded-2xl text-xs font-black bg-slate-100 text-slate-700 hover:bg-slate-200 transition flex items-center gap-1.5"
-                                        >
-                                            <FiPrinter size={14} /> Print
+                                            Edit Profile
                                         </button>
                                     </div>
                                 </div>
