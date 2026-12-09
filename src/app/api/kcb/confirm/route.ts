@@ -175,8 +175,8 @@ export async function POST(req: NextRequest) {
 
         // ── 9. Update billing balances ──
         for (const { billingId, amount: alloc, bill } of allocations) {
-            const newPaid = (bill.amount_paid || 0) + alloc;
-            const newBal  = Math.max(0, bill.rent_amount - newPaid);
+            const newPaid = Math.round(((bill.amount_paid || 0) + alloc) * 100) / 100;
+            const newBal  = Math.max(0, Math.round(((bill.balance || 0) - alloc) * 100) / 100);
             await supabase.from("arms_billing").update({
                 amount_paid: newPaid, balance: newBal,
                 status: newBal <= 0 ? "Paid" : newPaid > 0 ? "Partial" : "Unpaid",

@@ -9,29 +9,37 @@ export async function GET(req: NextRequest) {
         const locationIdParam = searchParams.get('locationId');
         const locationId = locationIdParam && locationIdParam !== 'all' ? parseInt(locationIdParam, 10) : null;
 
-        // Current system billing month is 2026-11; any bill for 2026-12 or later is an advance / prepayment
+        // Strictly future months (> currentMonth) count as Advance Rent Prepayments
         const now = new Date();
         const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-        // Cutoff for future months: strictly greater than currentMonth or '2026-11'
-        const futureCutoff = currentMonth >= '2026-11' ? '2026-11' : currentMonth;
+        const futureCutoff = currentMonth;
+        const [cy, cm] = currentMonth.split('-').map(Number);
+        const ny = cm === 12 ? cy + 1 : cy;
+        const nm = cm === 12 ? 1 : cm + 1;
+        const nextMonth = `${ny}-${String(nm).padStart(2, '0')}`;
 
-        // 1. Fetch advance bills for future months with amount_paid > 0
-        let billsQuery = supabaseAdmin
+        // 1. Fetch advance bills strictly for future months (> currentMonth) with amount_paid > 0
+        const billsQuery = supabaseAdmin
             .from('arms_billing')
             .select('billing_id, tenant_id, billing_month, rent_amount, amount_paid, balance, status, created_at')
             .gt('billing_month', futureCutoff)
             .gt('amount_paid', 0)
             .order('billing_month', { ascending: true });
 
-        // 2. Fetch all tenants
+        // 2. Fetch active tenants & bills up to currentMonth to ensure consumed virtual rent isn't mislabeled as unused credit
         let tenantsQuery = supabaseAdmin
             .from('arms_tenants')
-            .select('tenant_id, tenant_name, phone, monthly_rent, balance, location_id, unit_id, arms_units(unit_name), arms_locations(location_name)')
+            .select('tenant_id, tenant_name, phone, monthly_rent, balance, move_in_date, billing_start_month, is_on_vacation, location_id, unit_id, arms_units(unit_name), arms_locations(location_name)')
             .eq('status', 'Active');
 
         if (locationId) {
             tenantsQuery = tenantsQuery.eq('location_id', locationId);
         }
+
+        const curAndPastBillsQuery = supabaseAdmin
+            .from('arms_billing')
+            .select('tenant_id, billing_month, balance, status')
+            .lte('billing_month', currentMonth);
 
         // 3. Fetch recent payments to attach payment details (receipt, method, date)
         let paymentsQuery = supabaseAdmin
@@ -44,15 +52,53 @@ export async function GET(req: NextRequest) {
             paymentsQuery = paymentsQuery.eq('location_id', locationId);
         }
 
-        const [billsRes, tenantsRes, paymentsRes] = await Promise.all([
+        const [billsRes, tenantsRes, paymentsRes, pastBillsRes] = await Promise.all([
             billsQuery,
             tenantsQuery,
             paymentsQuery,
+            curAndPastBillsQuery,
         ]);
 
         if (billsRes.error) throw billsRes.error;
         if (tenantsRes.error) throw tenantsRes.error;
         if (paymentsRes.error) throw paymentsRes.error;
+
+        // Track existing real bills per tenant through currentMonth to detect unbilled virtual months
+        const billedMonthsByTenant = new Map<number, Set<string>>();
+        const unpaidRealDebtByTenant = new Map<number, number>();
+        (pastBillsRes.data || []).forEach((b: any) => {
+            if (!billedMonthsByTenant.has(b.tenant_id)) billedMonthsByTenant.set(b.tenant_id, new Set());
+            billedMonthsByTenant.get(b.tenant_id)!.add(b.billing_month);
+            if ((Number(b.balance) || 0) > 0) {
+                unpaidRealDebtByTenant.set(
+                    b.tenant_id,
+                    (unpaidRealDebtByTenant.get(b.tenant_id) || 0) + Number(b.balance)
+                );
+            }
+        });
+
+        // Compute unbilled virtual rent obligation up to currentMonth per tenant
+        const unbilledDueByTenant = new Map<number, number>();
+        (tenantsRes.data || []).forEach((t: any) => {
+            const rent = Number(t.monthly_rent) || 0;
+            if (rent <= 0) return;
+            const rawStart = t.billing_start_month || t.move_in_date;
+            const startM = rawStart ? String(rawStart).slice(0, 7) : currentMonth;
+            if (startM > currentMonth) return;
+            const billedSet = billedMonthsByTenant.get(t.tenant_id) || new Set<string>();
+            let unbilledSum = 0;
+            let [sy, sm] = startM.split('-').map(Number);
+            while (sy < cy || (sy === cy && sm <= cm)) {
+                const mStr = `${sy}-${String(sm).padStart(2, '0')}`;
+                if (!billedSet.has(mStr)) {
+                    const isVac = t.is_on_vacation && ['05', '06', '07', '08'].includes(mStr.slice(5, 7));
+                    unbilledSum += isVac ? Math.round(rent * 0.5 * 100) / 100 : rent;
+                }
+                sm++;
+                if (sm > 12) { sm = 1; sy++; }
+            }
+            if (unbilledSum > 0) unbilledDueByTenant.set(t.tenant_id, unbilledSum);
+        });
 
         const tenantMap = new Map<number, any>();
         tenantsRes.data?.forEach(t => tenantMap.set(t.tenant_id, t));
@@ -102,10 +148,10 @@ export async function GET(req: NextRequest) {
             });
         });
 
-        // 4. Also check payments with [Credit: ...] for any tenants who have excess payment credit
-        // CRITICAL: A tenant only has active credit if their current overall balance is negative (< 0).
-        // If balance >= 0, any historical overpayment from past months was already consumed by subsequent bills!
+        // 4. Only surface unallocated credits when net tenant balance is strictly negative
+        //    AND still negative after subtracting any unbilled current/past virtual rent!
         const creditRecords: any[] = [];
+        const seenCreditTenants = new Set<number>();
         (paymentsRes.data || []).forEach(p => {
             if (!p.notes || !p.notes.includes('[Credit:')) return;
             const m = p.notes.match(/\[Credit:(\d+(?:\.\d+)?)\]/);
@@ -114,11 +160,17 @@ export async function GET(req: NextRequest) {
             if (creditAmt <= 0) return;
 
             const tenant = tenantMap.get(p.tenant_id);
-            if (!tenant) return;
+            if (!tenant || seenCreditTenants.has(p.tenant_id)) return;
             if (tenant.balance === null || Number(tenant.balance) >= 0) return;
 
-            const effectiveCredit = Math.min(creditAmt, Math.abs(Number(tenant.balance)));
+            const realDebt = unpaidRealDebtByTenant.get(p.tenant_id) || 0;
+            const virtualDebt = unbilledDueByTenant.get(p.tenant_id) || 0;
+            if (realDebt > 0) return; // Cannot have unallocated credit while real bills remain unpaid
+
+            const netAvailableCredit = Math.max(0, Math.abs(Number(tenant.balance)) - virtualDebt);
+            const effectiveCredit = Math.min(creditAmt, netAvailableCredit);
             if (effectiveCredit <= 0) return;
+            seenCreditTenants.add(p.tenant_id);
 
             creditRecords.push({
                 type: 'overpayment_credit',
@@ -156,10 +208,10 @@ export async function GET(req: NextRequest) {
         const fullyPaidMonthsCount = advanceRecords.filter(r => r.status === 'Paid').length;
         const partialAdvanceCount = advanceRecords.filter(r => r.status === 'Partial').length;
 
-        // Specific December 2026 total
-        const decRecords = advanceRecords.filter(r => r.target_month === '2026-12');
-        const decTotal = decRecords.reduce((sum, r) => sum + (r.advance_paid || 0), 0);
-        const decFullyPaid = decRecords.filter(r => r.status === 'Paid').length;
+        // Specific next-month advance metrics (e.g. January 2027 when currentMonth is 2026-12)
+        const nextMonthRecords = advanceRecords.filter(r => r.target_month === nextMonth);
+        const nextMonthTotal = nextMonthRecords.reduce((sum, r) => sum + (r.advance_paid || 0), 0);
+        const nextMonthFullyPaid = nextMonthRecords.filter(r => r.status === 'Paid').length;
 
         return NextResponse.json({
             success: true,
@@ -173,9 +225,14 @@ export async function GET(req: NextRequest) {
                 totalTenantsCount: uniqueAdvanceTenants.size,
                 fullyPaidMonthsCount,
                 partialAdvanceCount,
-                decemberTotal: decTotal,
-                decemberCount: decRecords.length,
-                decemberFullyPaid: decFullyPaid,
+                currentMonth,
+                nextMonth,
+                nextMonthTotal,
+                nextMonthCount: nextMonthRecords.length,
+                nextMonthFullyPaid,
+                decemberTotal: nextMonthTotal,
+                decemberCount: nextMonthRecords.length,
+                decemberFullyPaid: nextMonthFullyPaid,
             },
         });
     } catch (err: any) {

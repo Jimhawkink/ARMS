@@ -2520,24 +2520,59 @@ export async function getPrepayments(locationId?: number | null) {
 }
 
 export async function getTenantPrepaymentStatus(tenantId: number) {
+    const now = new Date();
+    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const [cy, cm] = currentMonth.split('-').map(Number);
+    const ny = cm === 12 ? cy + 1 : cy;
+    const nm = cm === 12 ? 1 : cm + 1;
+    const nextMonth = `${ny}-${String(nm).padStart(2, '0')}`;
+
     try {
+        // Strictly future months (> currentMonth) count as Advance Rent Prepayment
         const { data: bills } = await supabase
             .from('arms_billing')
             .select('billing_id, tenant_id, billing_month, rent_amount, amount_paid, balance, status')
             .eq('tenant_id', tenantId)
-            .gte('billing_month', '2026-12')
+            .gt('billing_month', currentMonth)
             .gt('amount_paid', 0)
             .order('billing_month', { ascending: true });
 
-        const { data: tenant } = await supabase
-            .from('arms_tenants')
-            .select('balance')
-            .eq('tenant_id', tenantId)
-            .single();
+        const [{ data: tenant }, { data: curBills }] = await Promise.all([
+            supabase
+                .from('arms_tenants')
+                .select('balance, monthly_rent, move_in_date, billing_start_month, is_on_vacation')
+                .eq('tenant_id', tenantId)
+                .single(),
+            supabase
+                .from('arms_billing')
+                .select('billing_month, balance')
+                .eq('tenant_id', tenantId)
+                .lte('billing_month', currentMonth),
+        ]);
 
+        // Subtract any unbilled/unpaid debt up through currentMonth from negative credit so consumed current-month rent never reads as ahead
         let latestCredit = 0;
         if (tenant && tenant.balance !== null && Number(tenant.balance) < 0) {
-            latestCredit = Math.abs(Number(tenant.balance));
+            const realDebt = (curBills || []).reduce((s: number, b: any) => s + Math.max(0, Number(b.balance) || 0), 0);
+            if (realDebt <= 0) {
+                const billedSet = new Set((curBills || []).map((b: any) => b.billing_month));
+                const rent = Number(tenant.monthly_rent) || 0;
+                const rawStart = (tenant as any).billing_start_month || tenant.move_in_date;
+                const startM = rawStart ? String(rawStart).slice(0, 7) : currentMonth;
+                let unbilledSum = 0;
+                if (rent > 0 && startM <= currentMonth) {
+                    let [sy, sm] = startM.split('-').map(Number);
+                    while (sy < cy || (sy === cy && sm <= cm)) {
+                        const mStr = `${sy}-${String(sm).padStart(2, '0')}`;
+                        if (!billedSet.has(mStr)) {
+                            unbilledSum += getEffectiveRent(rent, mStr, Boolean(tenant.is_on_vacation));
+                        }
+                        sm++;
+                        if (sm > 12) { sm = 1; sy++; }
+                    }
+                }
+                latestCredit = Math.max(0, Math.abs(Number(tenant.balance)) - unbilledSum);
+            }
         }
 
         const advanceSum = (bills || []).reduce((sum: number, b: any) => sum + (b.amount_paid || 0), 0);
@@ -2550,8 +2585,8 @@ export async function getTenantPrepaymentStatus(tenantId: number) {
             rent: b.rent_amount,
         }));
 
-        const isDecCovered = (bills || []).some((b: any) => b.billing_month === '2026-12' && b.status === 'Paid');
-        const decBill = (bills || []).find((b: any) => b.billing_month === '2026-12');
+        const nextBill = (bills || []).find((b: any) => b.billing_month === nextMonth);
+        const nextMonthCovered = Boolean(nextBill && nextBill.status === 'Paid');
 
         return {
             hasAdvance: totalAdvance > 0,
@@ -2559,10 +2594,15 @@ export async function getTenantPrepaymentStatus(tenantId: number) {
             advanceSum,
             latestCredit,
             advanceMonths,
-            isDecCovered,
-            decPaidAmount: decBill?.amount_paid || 0,
-            decRentAmount: decBill?.rent_amount || 0,
-            decBalance: decBill?.balance || 0,
+            nextMonth,
+            nextMonthCovered,
+            nextMonthPaidAmount: nextBill?.amount_paid || 0,
+            nextMonthRentAmount: nextBill?.rent_amount || 0,
+            nextMonthBalance: nextBill?.balance || 0,
+            isDecCovered: nextMonthCovered,
+            decPaidAmount: nextBill?.amount_paid || 0,
+            decRentAmount: nextBill?.rent_amount || 0,
+            decBalance: nextBill?.balance || 0,
         };
     } catch {
         return {
@@ -2571,6 +2611,11 @@ export async function getTenantPrepaymentStatus(tenantId: number) {
             advanceSum: 0,
             latestCredit: 0,
             advanceMonths: [],
+            nextMonth,
+            nextMonthCovered: false,
+            nextMonthPaidAmount: 0,
+            nextMonthRentAmount: 0,
+            nextMonthBalance: 0,
             isDecCovered: false,
             decPaidAmount: 0,
             decRentAmount: 0,

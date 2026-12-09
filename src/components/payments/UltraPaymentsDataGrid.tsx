@@ -460,7 +460,8 @@ export function UltraPaymentsDataGrid({
                                       })
                                     : '—';
                                 const creditAmt = parseNoteTag(p.notes, 'Credit');
-                                const isFuture = Boolean(payMonth && payMonth >= '2026-12');
+                                const isFuture = Boolean(payMonth && payMonth > currentMo);
+                                const hasActiveNetCredit = creditAmt > 0 && Number(p.arms_tenants?.balance || 0) < 0;
                                 const advInfo = tid ? advanceBillsMap[tid] : null;
                                 const isSelected = selectedIds.has(p.payment_id);
                                 const code = p.mpesa_receipt || p.reference_no || '';
@@ -589,13 +590,13 @@ export function UltraPaymentsDataGrid({
                                         <td
                                             className={`${cellPad} text-center whitespace-nowrap border-r border-slate-100/90`}
                                         >
-                                            {creditAmt > 0 ? (
-                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-black bg-purple-50 text-purple-700 border border-purple-200">
-                                                    <LuSparkles size={9} /> +{fmt(creditAmt)} Credit
-                                                </span>
-                                            ) : isFuture ? (
+                                            {isFuture ? (
                                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-black bg-teal-50 text-teal-800 border border-teal-200">
                                                     📅 Advance Period
+                                                </span>
+                                            ) : hasActiveNetCredit ? (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-black bg-purple-50 text-purple-700 border border-purple-200">
+                                                    <LuSparkles size={9} /> +{fmt(Math.min(creditAmt, Math.abs(Number(p.arms_tenants?.balance || 0))))} Credit
                                                 </span>
                                             ) : advInfo && advInfo.amount_paid > 0 ? (
                                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">

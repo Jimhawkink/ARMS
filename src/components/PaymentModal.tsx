@@ -597,36 +597,45 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                     </div>
                                 </div>
 
-                                {/* ── Advance Prepayment Highlight Banner ── */}
-                                {prepaymentStatus?.hasAdvance && (
-                                    <div className="mt-2 p-2 rounded-xl bg-gradient-to-r from-emerald-50 via-teal-50 to-cyan-50 border border-emerald-400/80 flex items-center justify-between flex-wrap gap-1.5">
-                                        <div className="flex items-center gap-2">
-                                            <span className="text-sm">💰</span>
-                                            <div>
-                                                <div className="flex items-center gap-1.5 flex-wrap">
-                                                    <span className="text-[10px] font-black text-emerald-950">
-                                                        Prepayment Active:
-                                                    </span>
-                                                    <span className="font-mono font-black text-emerald-700 bg-white px-1.5 py-0.2 rounded border border-emerald-300 text-[10px]">
-                                                        +{fmt(prepaymentStatus.totalAdvance)}
-                                                    </span>
+                                {/* ── Advance Prepayment Highlight Banner (Strictly Future Months Only) ── */}
+                                {prepaymentStatus?.hasAdvance && (() => {
+                                    const nextM = prepaymentStatus.nextMonth || '';
+                                    const nextLabel = nextM
+                                        ? new Date(`${nextM}-02`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+                                        : 'Next Month';
+                                    const nextShort = nextM
+                                        ? new Date(`${nextM}-02`).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+                                        : 'Next Mo';
+                                    return (
+                                        <div className="mt-2 p-2 rounded-xl bg-gradient-to-r from-emerald-50 via-teal-50 to-cyan-50 border border-emerald-400/80 flex items-center justify-between flex-wrap gap-1.5">
+                                            <div className="flex items-center gap-2">
+                                                <span className="text-sm">💰</span>
+                                                <div>
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                        <span className="text-[10px] font-black text-emerald-950">
+                                                            Prepayment Active:
+                                                        </span>
+                                                        <span className="font-mono font-black text-emerald-700 bg-white px-1.5 py-0.2 rounded border border-emerald-300 text-[10px]">
+                                                            +{fmt(prepaymentStatus.totalAdvance)}
+                                                        </span>
+                                                    </div>
+                                                    <p className="text-[9.5px] text-emerald-800 font-medium">
+                                                        {prepaymentStatus.nextMonthCovered
+                                                            ? `✓ ${nextLabel} rent is 100% covered`
+                                                            : prepaymentStatus.nextMonthPaidAmount > 0
+                                                            ? `Partial ${nextShort}: ${fmt(prepaymentStatus.nextMonthPaidAmount)} paid (Rem: ${fmt(prepaymentStatus.nextMonthBalance)})`
+                                                            : prepaymentStatus.latestCredit > 0
+                                                            ? `Overpayment credit: ${fmt(prepaymentStatus.latestCredit)} carried forward`
+                                                            : 'Future advance rent recorded'}
+                                                    </p>
                                                 </div>
-                                                <p className="text-[9.5px] text-emerald-800 font-medium">
-                                                    {prepaymentStatus.isDecCovered
-                                                        ? '✓ December 2026 rent is 100% covered'
-                                                        : prepaymentStatus.decPaidAmount > 0
-                                                        ? `Partial Dec 2026: ${fmt(prepaymentStatus.decPaidAmount)} paid (Rem: ${fmt(prepaymentStatus.decBalance)})`
-                                                        : prepaymentStatus.latestCredit > 0
-                                                        ? `Overpayment credit: ${fmt(prepaymentStatus.latestCredit)} carried forward`
-                                                        : 'Advance payment recorded'}
-                                                </p>
                                             </div>
+                                            <span className="px-2 py-0.5 rounded-full text-[8.5px] font-black uppercase bg-emerald-600 text-white">
+                                                {prepaymentStatus.nextMonthCovered ? `${nextShort} Covered` : 'Advance'}
+                                            </span>
                                         </div>
-                                        <span className="px-2 py-0.5 rounded-full text-[8.5px] font-black uppercase bg-emerald-600 text-white">
-                                            {prepaymentStatus.isDecCovered ? 'Dec Covered' : 'Advance'}
-                                        </span>
-                                    </div>
-                                )}
+                                    );
+                                })()}
 
                                 {/* 1-Click Quick Fill Chips */}
                                 <div className="flex items-center gap-1 mt-2 pt-2 border-t border-indigo-100/80 flex-wrap">
@@ -677,20 +686,27 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                             1 Mo. ({fmt(effectiveRent)})
                                         </button>
                                     )}
-                                    {effectiveRent > 0 && (
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setAmount(effectiveRent.toString());
-                                                const nextM = prepaymentStatus?.isDecCovered ? '2027-01' : '2026-12';
-                                                setPaymentMonth(nextM);
-                                                toast.success(`Selected ${nextM === '2027-01' ? 'January 2027' : 'December 2026'} Advance Rent (${fmt(effectiveRent)})`);
-                                            }}
-                                            className="px-2 py-0.5 rounded-full text-[9.5px] font-black bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 transition"
-                                        >
-                                            📅 Prepay {prepaymentStatus?.isDecCovered ? 'Jan 27' : 'Dec 26'} ({fmt(effectiveRent)})
-                                        </button>
-                                    )}
+                                    {effectiveRent > 0 && (() => {
+                                        const now = new Date();
+                                        const baseOffset = prepaymentStatus?.nextMonthCovered ? 2 : 1;
+                                        const targetDate = new Date(now.getFullYear(), now.getMonth() + baseOffset, 1);
+                                        const prepayMonth = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}`;
+                                        const prepayShort = targetDate.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+                                        const prepayLong = targetDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+                                        return (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setAmount(effectiveRent.toString());
+                                                    setPaymentMonth(prepayMonth);
+                                                    toast.success(`Selected ${prepayLong} Advance Rent (${fmt(effectiveRent)})`);
+                                                }}
+                                                className="px-2 py-0.5 rounded-full text-[9.5px] font-black bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 transition"
+                                            >
+                                                📅 Prepay {prepayShort} ({fmt(effectiveRent)})
+                                            </button>
+                                        );
+                                    })()}
                                 </div>
 
                                 {/* ── Inline Compact Arrears Adjustment Drawer ── */}

@@ -179,7 +179,7 @@ export async function POST(req: NextRequest) {
         // ============================================================
         const now = new Date();
         const currentMonth = localMonthString(now);
-        const moveInDate = tenant.move_in_date || tenant.created_at?.slice(0, 10);
+        const moveInDate = tenant.billing_start_month || tenant.move_in_date || tenant.created_at?.slice(0, 10);
         const earliestMonth = moveInDate ? moveInDate.slice(0, 7) : currentMonth;
 
         const { data: existingBillMonths } = await supabase
@@ -250,7 +250,7 @@ export async function POST(req: NextRequest) {
             if (billBalance <= 0) continue;
             const alloc = Math.min(remaining, billBalance);
             const newPaid = Math.round(((bill.amount_paid || 0) + alloc) * 100) / 100;
-            const newBal = Math.max(0, Math.round((bill.rent_amount - newPaid) * 100) / 100);
+            const newBal = Math.max(0, Math.round((billBalance - alloc) * 100) / 100);
             const newStatus = newBal <= 0 ? "Paid" : newPaid > 0 ? "Partial" : "Unpaid";
             const isArrear = bill.billing_month < currentMonth;
             allocations.push({ billingId: bill.billing_id, amount: alloc, billing_month: bill.billing_month, isArrear, newPaid, newBal, newStatus });

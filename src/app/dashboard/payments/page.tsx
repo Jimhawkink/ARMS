@@ -448,12 +448,14 @@ export default function PaymentsPage() {
             }
             setPenaltyBalances(balMap);
 
-            // Fetch advance bills for December 2026 onwards
+            // Fetch strictly future advance bills (> current local billing month)
             try {
+                const nowL = new Date();
+                const currentMo = `${nowL.getFullYear()}-${String(nowL.getMonth() + 1).padStart(2, '0')}`;
                 const { data: advBills } = await supabase
                     .from('arms_billing')
                     .select('tenant_id, billing_month, amount_paid, status')
-                    .gte('billing_month', '2026-12')
+                    .gt('billing_month', currentMo)
                     .gt('amount_paid', 0);
 
                 const advMap: Record<number, { amount_paid: number; month: string; status: string }> = {};
@@ -774,8 +776,10 @@ export default function PaymentsPage() {
 
     // Convert arbitrary payments array to exportable rows
     const mapToExportRows = useCallback(
-        (list: any[]): PaymentExportRow[] =>
-            list.map((p, idx) => {
+        (list: any[]): PaymentExportRow[] => {
+            const nowL = new Date();
+            const currentMo = `${nowL.getFullYear()}-${String(nowL.getMonth() + 1).padStart(2, '0')}`;
+            return list.map((p, idx) => {
                 const monthMatch = p.notes?.match(/\[Month: (\d{4}-\d{2})\]/);
                 const timeMatch = p.notes?.match(/\[Time: (.+?)\]/);
                 const payTime = timeMatch
@@ -788,14 +792,16 @@ export default function PaymentsPage() {
                     : '—';
                 const tid = p.arms_tenants?.tenant_id ?? p.tenant_id;
                 const pen = tid ? penaltyBalances[tid]?.total || 0 : 0;
-                const remDebt = Math.max(0, p.arms_tenants?.balance || 0);
+                const rawBal = Number(p.arms_tenants?.balance) || 0;
+                const remDebt = Math.max(0, rawBal);
                 const creditAmt = parseNoteTag(p.notes, 'Credit');
+                const hasActiveCredit = rawBal < 0 && creditAmt > 0;
                 const advInfo = tid ? advanceBillsMap[tid] : null;
                 const prepaymentLabel =
-                    creditAmt > 0
-                        ? `+KES ${creditAmt.toLocaleString()} Credit`
-                        : payMonth && payMonth >= '2026-12'
+                    payMonth && payMonth > currentMo
                         ? 'Advance Period'
+                        : hasActiveCredit
+                        ? `+KES ${Math.min(creditAmt, Math.abs(rawBal)).toLocaleString()} Credit`
                         : advInfo && advInfo.amount_paid > 0
                         ? `Adv KES ${advInfo.amount_paid.toLocaleString()}`
                         : '—';
@@ -820,7 +826,8 @@ export default function PaymentsPage() {
                     receiptCode: p.mpesa_receipt || p.reference_no || '—',
                     recordedBy: p.recorded_by === 'KCB Buni STK Auto' ? 'ARMS APK Auto' : p.recorded_by || '—',
                 };
-            }),
+            });
+        },
         [penaltyBalances, advanceBillsMap]
     );
 

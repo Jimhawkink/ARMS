@@ -351,9 +351,18 @@ function PrepaymentsContent() {
         const creditCount = filteredRecords.filter(r => r.status === 'Credit').length;
         const creditSum = filteredRecords.filter(r => r.status === 'Credit').reduce((s, r) => s + (r.advance_paid || 0), 0);
 
-        const decRecords = filteredRecords.filter(r => r.target_month === '2026-12');
-        const decSum = decRecords.reduce((s, r) => s + (r.advance_paid || 0), 0);
-        const decCount = decRecords.length;
+        const nowL = new Date();
+        const curM = `${nowL.getFullYear()}-${String(nowL.getMonth() + 1).padStart(2, '0')}`;
+        const [cy, cm] = curM.split('-').map(Number);
+        const ny = cm === 12 ? cy + 1 : cy;
+        const nm = cm === 12 ? 1 : cm + 1;
+        const nextMonthStr = `${ny}-${String(nm).padStart(2, '0')}`;
+        const nextMonthShort = new Date(`${nextMonthStr}-02`).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+        const nextMonthLong = new Date(`${nextMonthStr}-02`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
+        const nextRecords = filteredRecords.filter(r => r.target_month === nextMonthStr);
+        const nextSum = nextRecords.reduce((s, r) => s + (r.advance_paid || 0), 0);
+        const nextCount = nextRecords.length;
 
         return {
             totalAdvance,
@@ -362,8 +371,11 @@ function PrepaymentsContent() {
             partialCount,
             creditCount,
             creditSum,
-            decSum,
-            decCount,
+            nextMonthStr,
+            nextMonthShort,
+            nextMonthLong,
+            decSum: nextSum,
+            decCount: nextCount,
         };
     }, [filteredRecords]);
 
@@ -486,11 +498,11 @@ function PrepaymentsContent() {
                                 Advance Collections Tracker
                             </span>
                             <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-teal-500/30 text-teal-300 border border-teal-400/30 shadow-xs">
-                                Dec 2026 Inflow Active
+                                {computedMetrics.nextMonthShort} Advance Active
                             </span>
                         </div>
                         <p className="text-xs text-emerald-200/80 mt-1">
-                            Complete audit trail of tenants who have paid ahead for December 2026, advance billing settlements, and overpayment credits
+                            Complete audit trail of tenants who have paid strictly ahead for future months ({computedMetrics.nextMonthLong}+), advance billing settlements, and unused overpayment credits
                         </p>
                     </div>
                 </div>
@@ -597,10 +609,10 @@ function PrepaymentsContent() {
                     </p>
                 </div>
 
-                {/* 2. December 2026 Prepayments */}
+                {/* 2. Next Future Month Prepayments */}
                 <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs">
                     <div className="flex items-center justify-between text-slate-500 mb-1">
-                        <span className="text-[11px] font-black uppercase tracking-wider">Dec 2026 Inflow</span>
+                        <span className="text-[11px] font-black uppercase tracking-wider">{computedMetrics.nextMonthShort} Inflow</span>
                         <div className="w-7 h-7 rounded-lg bg-teal-50 text-teal-600 flex items-center justify-center">
                             <FiCalendar size={14} />
                         </div>
@@ -609,7 +621,7 @@ function PrepaymentsContent() {
                         {fmt(computedMetrics.decSum)}
                     </div>
                     <p className="text-[11px] text-slate-400 mt-1 font-medium">
-                        {computedMetrics.decCount} paid for December
+                        {computedMetrics.decCount} paid for {computedMetrics.nextMonthLong}
                     </p>
                 </div>
 
@@ -738,7 +750,7 @@ function PrepaymentsContent() {
                                 type="text"
                                 value={search}
                                 onChange={e => { setSearch(e.target.value); setPage(1); }}
-                                placeholder="Search Carlos, 0719..., Room 1, Dec 2026..."
+                                placeholder={`Search tenant, phone, Room 1, ${computedMetrics.nextMonthShort}...`}
                                 className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:border-emerald-500 focus:bg-white transition"
                             />
                             <FiSearch size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -787,7 +799,9 @@ function PrepaymentsContent() {
                             <option value="all">📅 All Advance Periods ({availableMonths.length})</option>
                             {availableMonths.map(m => (
                                 <option key={m} value={m}>
-                                    {m === '2026-12' ? 'December 2026 (Advance)' : m}
+                                    {/^\d{4}-\d{2}$/.test(m)
+                                        ? `${new Date(`${m}-02`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })} (Advance)`
+                                        : m}
                                 </option>
                             ))}
                         </select>
@@ -960,7 +974,10 @@ function PrepaymentsContent() {
                             ) : (
                                 paginatedRecords.map((r: any) => {
                                     const { date, time } = formatDateTime(r.payment_date);
-                                    const isDec = r.target_month === '2026-12';
+                                    const isMonthPeriod = /^\d{4}-\d{2}$/.test(String(r.target_month || ''));
+                                    const monthBadgeLabel = isMonthPeriod
+                                        ? new Date(`${r.target_month}-02`).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+                                        : r.target_month;
                                     const isFull = r.status === 'Paid';
                                     const isPartial = r.status === 'Partial';
                                     const isCredit = r.status === 'Credit';
@@ -1054,10 +1071,10 @@ function PrepaymentsContent() {
                                             {/* 6. Target Period & Coverage */}
                                             {isColVisible('targetPeriod') && (
                                                 <td className="py-3.5 px-4">
-                                                    {isDec ? (
+                                                    {isMonthPeriod ? (
                                                         <div className="leading-tight">
                                                             <span className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200">
-                                                                📅 Dec 2026
+                                                                📅 {monthBadgeLabel}
                                                             </span>
                                                             <p className="text-[9px] text-slate-500 font-medium mt-0.5">
                                                                 {isFull ? '100% Fully Settled' : `Partial (${fmt(r.advance_paid)} / ${fmt(r.monthly_rent)})`}
