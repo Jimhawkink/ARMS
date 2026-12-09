@@ -198,8 +198,7 @@ export default function HistoryScreen({ session, onBack }: Props) {
                     </View>
                 ) : (
                     filteredPayments.map(p => {
-                        const isAdvance = (p.notes && p.notes.toLowerCase().includes('advance')) ||
-                            (p.notes && p.notes.toLowerCase().includes('overpayment'));
+                        const isAdvance = Boolean(p.isAdvance);
                         return (
                             <View key={p.payment_id} style={styles.paymentCard}>
                                 <View style={styles.cardHeaderRow}>

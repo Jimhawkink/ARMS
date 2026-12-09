@@ -151,7 +151,8 @@ export default function DashboardScreen({ session, onPayRent, onNavigate, onSess
     const totalArrears = unpaidBills.reduce((s, b) => s + (b.balance || 0), 0);
     const paidCount = allBills.filter(b => b.status === 'Paid').length;
     const displayBills = showAll ? allBills : unpaidBills;
-    const currentMonth = new Date().toISOString().slice(0, 7);
+    const _now = new Date();
+    const currentMonth = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, '0')}`;
 
     const totalDue = balance + penaltyInfo.totalPenalty;
 

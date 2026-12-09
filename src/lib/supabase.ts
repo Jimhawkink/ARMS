@@ -398,15 +398,33 @@ export async function getTenantTotalDebt(tenantId: number): Promise<{
 
 export async function getTenantPayments(tenantId: number): Promise<PaymentRecord[]> {
     try {
-        const { data, error } = await supabase
-            .from('arms_payments')
-            .select('*, arms_billing(billing_month)')
-            .eq('tenant_id', tenantId)
-            .order('payment_date', { ascending: false });
+        // Use local year/month to match billing_month boundaries accurately (EAT UTC+3)
+        const now = new Date();
+        const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+        const [{ data, error }, { data: tenantRow }, unpaidBills] = await Promise.all([
+            supabase
+                .from('arms_payments')
+                .select('*, arms_billing(billing_month)')
+                .eq('tenant_id', tenantId)
+                .order('payment_date', { ascending: false }),
+            supabase
+                .from('arms_tenants')
+                .select('balance')
+                .eq('tenant_id', tenantId)
+                .single(),
+            getUnpaidBilling(tenantId),
+        ]);
 
         if (error) throw error;
 
-        const currentMonth = new Date().toISOString().slice(0, 7);
+        const unpaidThroughCurrent = (unpaidBills || [])
+            .filter((b: any) => b.billing_month <= currentMonth)
+            .reduce((s: number, b: any) => s + Math.max(0, Number(b.balance) || 0), 0);
+        const rawBal = Number(tenantRow?.balance || 0);
+        const activeNetCredit = rawBal < 0
+            ? Math.max(0, Math.round((Math.abs(rawBal) - unpaidThroughCurrent) * 100) / 100)
+            : 0;
 
         return (data || []).map((p: any) => {
             // Priority: [Month: YYYY-MM] tag in notes (set by recordPayment & KCB callback)
@@ -415,19 +433,21 @@ export async function getTenantPayments(tenantId: number): Promise<PaymentRecord
             const billingJoinMonth = p.arms_billing?.billing_month || '';
             const resolvedMonth = notesMonth || billingJoinMonth;
 
-            // Detect advance/overpayment credit
+            // Detect genuine future prepayment or STILL-active unconsumed overpayment credit
             const creditMatch = p.notes ? p.notes.match(/\[Credit:\s*(\d+(?:\.\d+)?)\]/) : null;
             const creditAmt = creditMatch ? parseFloat(creditMatch[1]) : 0;
-            const isFutureMonth = resolvedMonth && resolvedMonth > currentMonth;
+            const isFutureMonth = Boolean(resolvedMonth && resolvedMonth > currentMonth);
             const hasAdvanceWord = p.notes ? /advance|prepay/i.test(p.notes) : false;
-            const isAdvance = isFutureMonth || creditAmt > 0 || hasAdvanceWord;
+            const hasActiveUnconsumedCredit =
+                activeNetCredit > 0 && (creditAmt > 0 || (!resolvedMonth && hasAdvanceWord));
+            const isAdvance = isFutureMonth || hasActiveUnconsumedCredit;
 
             let advanceMonthLabel = '';
             if (isFutureMonth) {
                 advanceMonthLabel = `${formatMonth(resolvedMonth)} Advance`;
-            } else if (creditAmt > 0) {
-                advanceMonthLabel = `Overpayment Credit`;
-            } else if (hasAdvanceWord) {
+            } else if (activeNetCredit > 0 && creditAmt > 0) {
+                advanceMonthLabel = 'Overpayment Credit';
+            } else if (hasActiveUnconsumedCredit) {
                 advanceMonthLabel = 'Advance Payment';
             }
 
@@ -460,26 +480,34 @@ export async function getTenantPrepaymentSummary(
         // Strictly future months (> currentMonth) count as Advance Rent Prepayment
         const cutoff = currentMonth;
 
-        // 1. Fetch advance bills in arms_billing (strictly future months)
-        const { data: advanceBills } = await supabase
-            .from('arms_billing')
-            .select('*')
-            .eq('tenant_id', tenantId)
-            .gt('billing_month', cutoff)
-            .gt('amount_paid', 0)
-            .order('billing_month', { ascending: true });
+        // 1 & 2. Fetch advance bills (> currentMonth), tenant balance, and unpaid/virtual bills up to currentMonth
+        const [{ data: advanceBills }, { data: tenant }, unpaidBills] = await Promise.all([
+            supabase
+                .from('arms_billing')
+                .select('*')
+                .eq('tenant_id', tenantId)
+                .gt('billing_month', cutoff)
+                .gt('amount_paid', 0)
+                .order('billing_month', { ascending: true }),
+            supabase
+                .from('arms_tenants')
+                .select('balance')
+                .eq('tenant_id', tenantId)
+                .single(),
+            getUnpaidBilling(tenantId),
+        ]);
 
-        // 2. Check tenant balance (only a true negative balance represents active unallocated credit)
-        const { data: tenant } = await supabase
-            .from('arms_tenants')
-            .select('balance')
-            .eq('tenant_id', tenantId)
-            .single();
+        // Subtract any unbilled/unpaid debt through currentMonth before treating negative balance as excess credit
+        const unpaidThroughCurrent = (unpaidBills || [])
+            .filter((b: any) => b.billing_month <= currentMonth)
+            .reduce((s: number, b: any) => s + Math.max(0, Number(b.balance) || 0), 0);
 
         let excessCredit = 0;
-        // A tenant only has unallocated credit if their current overall balance is negative (< 0)
         if (tenant && tenant.balance !== null && Number(tenant.balance) < 0) {
-            excessCredit = Math.abs(Number(tenant.balance));
+            excessCredit = Math.max(
+                0,
+                Math.round((Math.abs(Number(tenant.balance)) - unpaidThroughCurrent) * 100) / 100
+            );
         }
 
         const coveredMonths: PrepaymentMonthBreakdown[] = (advanceBills || []).map((b: any) => ({
