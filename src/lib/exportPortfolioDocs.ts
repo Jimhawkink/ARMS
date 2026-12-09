@@ -74,6 +74,22 @@ export interface PrepaymentExportRow {
     typeLabel: string;
 }
 
+export interface PenaltyExportRow {
+    no: number;
+    tenantName: string;
+    phone: string;
+    unitName: string;
+    locationName: string;
+    monthlyRent: number;
+    rentBalance: number;
+    penaltyDays: number;
+    penaltyRate: string;
+    totalPenalty: number;
+    totalDue: number;
+    overallArrears: number;
+    status: string;
+}
+
 const DEFAULT_ORG_NAME = 'ARMS — APARTMENT & RENTAL MANAGEMENT SYSTEM';
 
 function resolveOrg(org?: OrgProfileMeta) {
@@ -1384,6 +1400,301 @@ export function exportPrepaymentsToPDF(
           <td class="text-right" style="color:#a7f3d0">KES ${sumAdv.toLocaleString()}</td>
           <td class="text-right" style="color:#fed7aa">KES ${sumRem.toLocaleString()}</td>
           <td colspan="5" class="text-center">${fullCount} Full Covered · Credits: KES ${creditSum.toLocaleString()}</td>
+        </tr>`,
+    });
+}
+
+/**
+ * Generates an Executive Late Rent Penalties & Arrears Exposure (.xlsx) workbook with Organization Header.
+ */
+export async function exportPenaltiesToExcel(
+    rows: PenaltyExportRow[],
+    reportTitle = 'Late Rent Penalties & Arrears Exposure Schedule',
+    generatedBy = 'ARMS Admin',
+    orgProfile?: OrgProfileMeta
+) {
+    const org = resolveOrg(orgProfile);
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook();
+    wb.creator = org.companyName;
+    wb.created = new Date();
+
+    const ws = wb.addWorksheet('Late Rent Penalties', {
+        pageSetup: {
+            orientation: 'landscape',
+            fitToPage: true,
+            fitToWidth: 1,
+            fitToHeight: 0,
+            margins: { left: 0.35, right: 0.35, top: 0.55, bottom: 0.55, header: 0.25, footer: 0.25 },
+        },
+        views: [{ state: 'frozen', xSplit: 0, ySplit: 7 }],
+    });
+
+    const COLS: Array<{
+        key: keyof PenaltyExportRow;
+        header: string;
+        minWidth: number;
+        headerArgb: string;
+        type: 'center' | 'text' | 'currency' | 'number';
+    }> = [
+        { key: 'no', header: '#', minWidth: 6, headerArgb: 'FF0F172A', type: 'center' },
+        { key: 'tenantName', header: 'Tenant Name', minWidth: 26, headerArgb: 'FF4C1D95', type: 'text' },
+        { key: 'phone', header: 'Phone', minWidth: 15, headerArgb: 'FF4C1D95', type: 'center' },
+        { key: 'unitName', header: 'Unit / Room', minWidth: 13, headerArgb: 'FF1D4ED8', type: 'center' },
+        { key: 'locationName', header: 'Estate / Location', minWidth: 20, headerArgb: 'FF1D4ED8', type: 'text' },
+        { key: 'monthlyRent', header: 'Base Rent', minWidth: 15, headerArgb: 'FF047857', type: 'currency' },
+        { key: 'rentBalance', header: 'Unpaid Rent', minWidth: 16, headerArgb: 'FF0369A1', type: 'currency' },
+        { key: 'penaltyDays', header: 'Late Days', minWidth: 11, headerArgb: 'FFC2410C', type: 'number' },
+        { key: 'penaltyRate', header: 'Policy Rate', minWidth: 12, headerArgb: 'FF334155', type: 'center' },
+        { key: 'totalPenalty', header: 'Penalty Fee', minWidth: 16, headerArgb: 'FF9F1239', type: 'currency' },
+        { key: 'totalDue', header: 'Rent + Penalty', minWidth: 18, headerArgb: 'FF059669', type: 'currency' },
+        { key: 'overallArrears', header: 'Total Debt', minWidth: 17, headerArgb: 'FFB45309', type: 'currency' },
+        { key: 'status', header: 'Penalty Status', minWidth: 20, headerArgb: 'FF5B21B6', type: 'center' },
+    ];
+
+    const lastCol = colLetter(COLS.length);
+    const computedWidths = COLS.map((c) => Math.max(c.minWidth, c.header.length + 4));
+
+    ws.mergeCells(`A1:${lastCol}1`);
+    ws.getRow(1).height = 50;
+    const c1 = ws.getCell('A1');
+    c1.value = org.companyName.toUpperCase();
+    c1.font = { name: 'Calibri', size: 20, bold: true, color: { argb: 'FFFFFFFF' } };
+    c1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF071B45' } };
+    c1.alignment = { horizontal: 'center', vertical: 'middle' };
+    c1.border = medBorder('FF071B45');
+
+    ws.mergeCells(`A2:${lastCol}2`);
+    ws.getRow(2).height = 26;
+    const c2 = ws.getCell('A2');
+    c2.value = org.subline;
+    c2.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FFE0F2FE' } };
+    c2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1D4ED8' } };
+    c2.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    ws.mergeCells(`A3:${lastCol}3`);
+    ws.getRow(3).height = 30;
+    const c3 = ws.getCell('A3');
+    c3.value = reportTitle.toUpperCase();
+    c3.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+    c3.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFBE123C' } };
+    c3.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    ws.mergeCells('A4:G4');
+    ws.mergeCells(`H4:${lastCol}4`);
+    ws.getRow(4).height = 24;
+    const metaFill = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFEFF6FF' } };
+    const metaFont = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1E3A8A' } };
+    const m1 = ws.getCell('A4');
+    m1.value = `Generated: ${new Date().toLocaleString('en-KE', { dateStyle: 'full', timeStyle: 'short' })}`;
+    m1.font = metaFont;
+    m1.fill = metaFill;
+    m1.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+    m1.border = thinBorder('FFBFDBFE');
+
+    const m2 = ws.getCell('H4');
+    m2.value = `Prepared By: ${generatedBy}   |   Records in Scope: ${rows.length}`;
+    m2.font = metaFont;
+    m2.fill = metaFill;
+    m2.alignment = { horizontal: 'right', vertical: 'middle', indent: 1 };
+    m2.border = thinBorder('FFBFDBFE');
+
+    const sumPenalty = rows.reduce((s, r) => s + r.totalPenalty, 0);
+    const sumRent = rows.reduce((s, r) => s + r.rentBalance, 0);
+    const sumDue = rows.reduce((s, r) => s + r.totalDue, 0);
+    const sumOverall = rows.reduce((s, r) => s + r.overallArrears, 0);
+
+    ws.getRow(5).height = 30;
+    [
+        { range: 'A5:D5', label: `TENANTS: ${rows.length} | UNPAID RENT: KES ${sumRent.toLocaleString()}`, bg: 'FFDBEAFE', fg: 'FF1E40AF', bd: 'FF93C5FD' },
+        { range: 'E5:G5', label: `TOTAL PENALTIES (10%): KES ${sumPenalty.toLocaleString()}`, bg: 'FFFFE4E6', fg: 'FF9F1239', bd: 'FFFDA4AF' },
+        { range: 'H5:J5', label: `RENT + PENALTY: KES ${sumDue.toLocaleString()}`, bg: 'FFD1FAE5', fg: 'FF065F46', bd: 'FF6EE7B7' },
+        { range: `K5:${lastCol}5`, label: `ALL-TIME DEBT: KES ${sumOverall.toLocaleString()}`, bg: 'FFEDE9FE', fg: 'FF5B21B6', bd: 'FFC4B5FD' },
+    ].forEach((b) => {
+        ws.mergeCells(b.range);
+        const cell = ws.getCell(b.range.split(':')[0]);
+        cell.value = b.label;
+        cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: b.fg } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: b.bg } };
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+        cell.border = thinBorder(b.bd);
+    });
+
+    ws.getRow(6).height = 10;
+
+    const headRow = ws.getRow(7);
+    headRow.height = 34;
+    COLS.forEach((col, i) => {
+        const cell = headRow.getCell(i + 1);
+        cell.value = col.header.toUpperCase();
+        cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: col.headerArgb } };
+        cell.alignment = {
+            horizontal: col.type === 'currency' || col.type === 'number' ? 'right' : col.type === 'center' ? 'center' : 'left',
+            vertical: 'middle',
+            wrapText: true,
+        };
+        cell.border = medBorder('FF071B45');
+    });
+
+    rows.forEach((r, idx) => {
+        const row = ws.getRow(8 + idx);
+        row.height = 26;
+        const baseBg = idx % 2 === 1 ? 'FFF8FAFF' : 'FFFFFFFF';
+
+        COLS.forEach((col, cIdx) => {
+            const cell = row.getCell(cIdx + 1);
+            const val = r[col.key];
+            cell.value = col.type === 'currency' || col.type === 'number' ? Number(val || 0) : (val || '—');
+
+            const strLen =
+                col.type === 'currency'
+                    ? `KES ${Number(val || 0).toLocaleString()}`.length
+                    : String(cell.value).length;
+            computedWidths[cIdx] = Math.max(computedWidths[cIdx], Math.min(40, strLen + 4));
+
+            if (col.type === 'currency') {
+                cell.numFmt = '"KES "#,##0';
+                cell.alignment = { horizontal: 'right', vertical: 'middle' };
+            } else if (col.type === 'number') {
+                cell.numFmt = '#,##0';
+                cell.alignment = { horizontal: 'right', vertical: 'middle' };
+            } else if (col.type === 'center') {
+                cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            } else {
+                cell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+            }
+
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: baseBg } };
+            cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF1E293B' }, bold: col.key === 'tenantName' };
+
+            if (col.key === 'totalPenalty' && Number(val) > 0) {
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF1F2' } };
+                cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFBE123C' } };
+            } else if (col.key === 'totalDue') {
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFECFDF5' } };
+                cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF047857' } };
+            }
+
+            cell.border = thinBorder('FFE2E8F0');
+        });
+    });
+
+    const tIdx = 8 + rows.length;
+    const tRow = ws.getRow(tIdx);
+    tRow.height = 30;
+    const totMap: Partial<Record<keyof PenaltyExportRow, number | string>> = {
+        tenantName: `GRAND TOTALS (${rows.length} TENANTS)`,
+        monthlyRent: rows.reduce((s, r) => s + r.monthlyRent, 0),
+        rentBalance: sumRent,
+        totalPenalty: sumPenalty,
+        totalDue: sumDue,
+        overallArrears: sumOverall,
+    };
+
+    COLS.forEach((col, cIdx) => {
+        const cell = tRow.getCell(cIdx + 1);
+        const val = totMap[col.key] ?? '';
+        cell.value = val;
+        if (col.type === 'currency' && typeof val === 'number') cell.numFmt = '"KES "#,##0';
+        cell.alignment = {
+            horizontal: col.type === 'currency' ? 'right' : col.key === 'tenantName' ? 'left' : 'center',
+            vertical: 'middle',
+            indent: col.key === 'tenantName' ? 1 : 0,
+        };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E1B4B' } };
+        cell.font = {
+            name: 'Calibri',
+            size: 10.5,
+            bold: true,
+            color: { argb: col.key === 'totalPenalty' ? 'FFFCA5A5' : 'FFFFFFFF' },
+        };
+        cell.border = medBorder('FF071B45');
+    });
+
+    COLS.forEach((_, i) => {
+        ws.getColumn(i + 1).width = computedWidths[i];
+    });
+    ws.autoFilter = {
+        from: { row: 7, column: 1 },
+        to: { row: 7 + Math.max(rows.length, 1), column: COLS.length },
+    };
+    await downloadWorkbook(wb, 'ARMS_Late_Penalties_Ledger');
+}
+
+/**
+ * Opens an A4 Landscape print-ready Late Penalties Schedule PDF with Organization Header.
+ */
+export function exportPenaltiesToPDF(
+    rows: PenaltyExportRow[],
+    reportTitle = 'Late Rent Penalties & Arrears Exposure Schedule',
+    generatedBy = 'ARMS Admin',
+    orgProfile?: OrgProfileMeta
+) {
+    const org = resolveOrg(orgProfile);
+    const sumPenalty = rows.reduce((s, r) => s + r.totalPenalty, 0);
+    const sumRent = rows.reduce((s, r) => s + r.rentBalance, 0);
+    const sumDue = rows.reduce((s, r) => s + r.totalDue, 0);
+    const sumOverall = rows.reduce((s, r) => s + r.overallArrears, 0);
+    const penalizedCount = rows.filter((r) => r.totalPenalty > 0).length;
+
+    renderPortfolioPdfWindow({
+        org,
+        reportTitle,
+        generatedBy,
+        recordCountLabel: `${rows.length} Tenants`,
+        kpis: [
+            { label: 'Penalized Accounts', value: `${penalizedCount} / ${rows.length}`, tone: 'rose' },
+            { label: 'Unpaid Month Rent', value: `KES ${sumRent.toLocaleString()}`, tone: 'blue' },
+            { label: '10% Penalties Due', value: `KES ${sumPenalty.toLocaleString()}`, tone: 'amber' },
+            { label: 'Rent + Penalty', value: `KES ${sumDue.toLocaleString()}`, tone: 'emerald' },
+            { label: 'Total All-Time Debt', value: `KES ${sumOverall.toLocaleString()}`, tone: 'purple' },
+        ],
+        bandHeaders: [
+            { label: 'Tenant & Unit Identity', colSpan: 4, cls: 'b-dark', align: 'left' },
+            { label: 'Monthly Rent & Overdue', colSpan: 4, cls: 'b-blue', align: 'center' },
+            { label: 'Penalties, Total Due & Status', colSpan: 4, cls: 'b-rose', align: 'center' },
+        ],
+        colHeaders: [
+            { label: '#', align: 'center' },
+            { label: 'Tenant', align: 'left' },
+            { label: 'Estate / Unit', align: 'left' },
+            { label: 'Base Rent', align: 'right' },
+            { label: 'Unpaid Rent', align: 'right' },
+            { label: 'Late Days', align: 'center' },
+            { label: 'Rate', align: 'center' },
+            { label: 'Total Penalty', align: 'right' },
+            { label: 'Rent + Penalty', align: 'right' },
+            { label: 'Total Debt', align: 'right' },
+            { label: 'Policy Status', align: 'center' },
+            { label: 'Phone', align: 'center' },
+        ],
+        bodyRowsHtml: rows
+            .map(
+                (r) => `<tr>
+          <td class="text-center">${r.no}</td>
+          <td class="text-left" style="font-weight:800">${escapeHtml(r.tenantName)}</td>
+          <td class="text-left">${escapeHtml(r.locationName)} <span style="color:#4338ca;font-weight:700">(${escapeHtml(r.unitName)})</span></td>
+          <td class="text-right">KES ${r.monthlyRent.toLocaleString()}</td>
+          <td class="text-right" style="color:#1d4ed8;font-weight:700">KES ${r.rentBalance.toLocaleString()}</td>
+          <td class="text-center">${r.penaltyDays > 0 ? `${r.penaltyDays}d` : '—'}</td>
+          <td class="text-center">${escapeHtml(r.penaltyRate || '10%')}</td>
+          <td class="text-right" style="color:${r.totalPenalty > 0 ? '#be123c' : '#64748b'};font-weight:900">${r.totalPenalty > 0 ? `+KES ${r.totalPenalty.toLocaleString()}` : 'KES 0'}</td>
+          <td class="text-right" style="color:#047857;font-weight:800">KES ${r.totalDue.toLocaleString()}</td>
+          <td class="text-right" style="color:#b45309;font-weight:800">KES ${r.overallArrears.toLocaleString()}</td>
+          <td class="text-center" style="font-size:9px;font-weight:700">${escapeHtml(r.status)}</td>
+          <td class="text-center" style="font-family:monospace;font-size:9px">${escapeHtml(r.phone || '—')}</td>
+        </tr>`
+            )
+            .join(''),
+        totalsRowHtml: `<tr>
+          <td colspan="4" class="text-right">LEDGER TOTALS (${rows.length} TENANTS):</td>
+          <td class="text-right" style="color:#bfdbfe">KES ${sumRent.toLocaleString()}</td>
+          <td colspan="2" class="text-center">${penalizedCount} Penalized</td>
+          <td class="text-right" style="color:#fecdd3">+KES ${sumPenalty.toLocaleString()}</td>
+          <td class="text-right" style="color:#a7f3d0">KES ${sumDue.toLocaleString()}</td>
+          <td class="text-right" style="color:#fde68a">KES ${sumOverall.toLocaleString()}</td>
+          <td colspan="2" />
         </tr>`,
     });
 }
