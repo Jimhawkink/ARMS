@@ -306,98 +306,114 @@ export function GlobalOmniboxModal({
         { k: 'tenants', l: 'Tenants', count: visibleRemote.filter((r) => r.category === 'tenant').length },
         {
             k: 'payments',
-            l: 'Payments & KCB',
+            l: 'Payments',
             count: visibleRemote.filter((r) => r.category === 'payment' || r.category === 'kcb_stk').length,
         },
         {
             k: 'units',
-            l: 'Units & Estates',
+            l: 'Units',
             count: visibleRemote.filter((r) => r.category === 'unit' || r.category === 'location').length,
         },
         {
             k: 'ops',
-            l: 'Penalties & Ops',
+            l: 'Ops',
             count: visibleRemote.filter(
                 (r) => r.category === 'penalty' || r.category === 'expense' || r.category === 'caretaker'
             ).length,
         },
     ];
 
+    const getRowClasses = (isFocused: boolean) =>
+        `w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left transition-colors ${
+            isFocused
+                ? 'text-white shadow-[0_8px_18px_-5px_rgba(14,165,233,0.45)]'
+                : 'bg-white hover:bg-sky-50/70 text-slate-800 border border-slate-200/80 shadow-sm'
+        }`;
+
+    const focusedRowStyle: React.CSSProperties = {
+        background: 'linear-gradient(125deg, #2563eb 0%, #0ea5e9 52%, #10b981 100%)',
+    };
+
+    const focusedOrbStyle: React.CSSProperties = {
+        background: 'rgba(255,255,255,0.24)',
+        border: '1px solid rgba(255,255,255,0.38)',
+    };
+
     return (
         <div
-            className="fixed inset-0 z-[200] bg-sky-950/20 backdrop-blur-md flex items-start justify-center pt-10 sm:pt-14 p-3 sm:p-4 animate-fadeIn"
+            className="fixed inset-0 z-[200] bg-sky-950/20 backdrop-blur-md flex items-start justify-center pt-5 sm:pt-8 p-3 animate-fadeIn"
             onClick={onClose}
         >
             <div
-                className="relative bg-white rounded-[28px] border border-white shadow-[0_28px_80px_rgba(37,99,235,0.28),0_6px_24px_rgba(16,185,129,0.14)] w-full max-w-2xl overflow-hidden flex flex-col"
+                className="relative bg-white rounded-[22px] border border-white shadow-[0_24px_65px_rgba(37,99,235,0.26),0_6px_20px_rgba(16,185,129,0.12)] w-full max-w-lg max-h-[80vh] overflow-hidden flex flex-col"
                 onClick={(e) => e.stopPropagation()}
             >
-                {/* Top 4px Electric Rainbow Aurora Crown */}
+                {/* Top 4px Electric Aurora Crown */}
                 <div
-                    className="h-1.5 w-full shrink-0"
+                    className="h-1 w-full shrink-0"
                     style={{
                         background:
                             'linear-gradient(90deg, #06b6d4 0%, #3b82f6 30%, #6366f1 55%, #10b981 80%, #f59e0b 100%)',
                     }}
                 />
 
-                {/* Bright Luminous Aurora Header */}
+                {/* Bright Compact Pearl-Aurora Header */}
                 <div
-                    className="px-4 sm:px-5 pt-3.5 pb-4 border-b border-blue-100/80"
+                    className="shrink-0 px-3.5 py-2.5 border-b border-blue-100/80"
                     style={{
                         background:
                             'linear-gradient(135deg, #f0f9ff 0%, #ecfeff 45%, #ecfdf5 85%, #faf5ff 100%)',
                     }}
                 >
-                    {/* Top Spotlight Badge Strip */}
-                    <div className="flex items-center justify-between gap-2 mb-3">
-                        <div className="flex items-center gap-2">
+                    {/* Compact Top Badge Strip */}
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
                             <span
-                                className="w-6 h-6 rounded-lg flex items-center justify-center text-white shrink-0"
+                                className="w-5 h-5 rounded-md flex items-center justify-center text-white shrink-0"
                                 style={{
                                     background: 'radial-gradient(circle at 30% 30%, #67e8f9 0%, #2563eb 55%, #4f46e5 100%)',
-                                    boxShadow: '0 4px 10px rgba(37,99,235,0.35), inset 0 1px 2px rgba(255,255,255,0.6)',
+                                    boxShadow: '0 3px 8px rgba(37,99,235,0.32), inset 0 1px 1px rgba(255,255,255,0.6)',
                                 }}
                             >
-                                <LuSparkles size={12} />
+                                <LuSparkles size={10} />
                             </span>
-                            <span className="text-[11px] font-black uppercase tracking-wider bg-gradient-to-r from-blue-700 via-cyan-600 to-emerald-600 bg-clip-text text-transparent">
-                                ARMS Super Omnisearch
+                            <span className="text-[10px] font-black uppercase tracking-wider bg-gradient-to-r from-blue-700 via-cyan-600 to-emerald-600 bg-clip-text text-transparent truncate">
+                                ARMS Omnisearch
                             </span>
                             {selectedLocation && (
-                                <span className="px-2 py-0.5 rounded-full bg-blue-100/80 text-blue-700 border border-blue-200 text-[9.5px] font-black">
-                                    Estate Filter Active
+                                <span className="px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 border border-blue-200 text-[9px] font-black shrink-0">
+                                    Estate Filtered
                                 </span>
                             )}
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5 shrink-0">
                             {query.trim().length >= 2 && (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-black shadow-sm">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9.5px] font-black">
                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                                    {visibleRemote.length} DB Hits
+                                    {visibleRemote.length} Hits
                                 </span>
                             )}
                             <button
                                 type="button"
                                 onClick={onClose}
-                                className="px-2.5 py-1 rounded-xl bg-white text-slate-600 hover:text-slate-900 hover:bg-blue-50 border border-slate-200/90 text-[10px] font-black shadow-sm transition"
+                                className="px-2 py-0.5 rounded-lg bg-white text-slate-600 hover:text-slate-900 hover:bg-blue-50 border border-slate-200 text-[9.5px] font-black shadow-sm transition"
                             >
                                 ESC
                             </button>
                         </div>
                     </div>
 
-                    {/* Floating Crystal Snow-White Search Input */}
-                    <div className="flex items-center gap-3 bg-white rounded-2xl px-3.5 py-2.5 border-2 border-blue-300/80 focus-within:border-cyan-500 shadow-[0_8px_24px_rgba(37,99,235,0.10)] transition-colors">
+                    {/* Compact Crystal Input Bar */}
+                    <div className="flex items-center gap-2 bg-white rounded-xl px-2.5 py-1.5 border border-blue-300/90 focus-within:border-cyan-500 shadow-sm transition-colors">
                         <div
-                            className="w-8 h-8 rounded-xl flex items-center justify-center text-white shrink-0"
+                            className="w-6 h-6 rounded-lg flex items-center justify-center text-white shrink-0"
                             style={{
                                 background: 'radial-gradient(circle at 30% 30%, #7dd3fc 0%, #0ea5e9 55%, #2563eb 100%)',
-                                boxShadow: '0 4px 12px rgba(14,165,233,0.35), inset 0 1px 2px rgba(255,255,255,0.7)',
+                                boxShadow: '0 3px 8px rgba(14,165,233,0.32), inset 0 1px 1px rgba(255,255,255,0.7)',
                             }}
                         >
-                            <LuSearch size={15} />
+                            <LuSearch size={12} />
                         </div>
                         <input
                             autoFocus
@@ -418,23 +434,23 @@ export function GlobalOmniboxModal({
                                     onClose();
                                 }
                             }}
-                            placeholder="Search tenants, receipts, KCB CheckoutIDs, units, estates, penalties…"
-                            className="flex-1 bg-transparent text-sm sm:text-[15px] font-extrabold text-slate-900 placeholder-slate-400 focus:outline-none"
+                            placeholder="Search tenants, receipts, KCB, units, estates, penalties…"
+                            className="flex-1 min-w-0 bg-transparent text-xs sm:text-[13px] font-bold text-slate-900 placeholder-slate-400 focus:outline-none"
                         />
                         {query && (
                             <button
                                 type="button"
                                 onClick={() => setQuery('')}
-                                className="w-7 h-7 rounded-full bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-500 flex items-center justify-center transition shrink-0"
+                                className="w-5 h-5 rounded-full bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-500 flex items-center justify-center transition shrink-0"
                                 title="Clear search"
                             >
-                                <LuX size={13} />
+                                <LuX size={11} />
                             </button>
                         )}
                     </div>
 
-                    {/* Zero-Scrollbar Wrapped Bright Filter Tabs */}
-                    <div className="flex flex-wrap items-center gap-1.5 mt-3">
+                    {/* Single-Line Compact Filter Tabs */}
+                    <div className="flex flex-wrap items-center gap-1 mt-2">
                         {categoryTabs.map((c) => {
                             const active = tab === c.k;
                             return (
@@ -442,9 +458,9 @@ export function GlobalOmniboxModal({
                                     key={c.k}
                                     type="button"
                                     onClick={() => setTab(c.k)}
-                                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-black transition-all ${
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-black whitespace-nowrap transition-colors ${
                                         active
-                                            ? 'text-white shadow-[0_6px_14px_-3px_rgba(14,165,233,0.45)]'
+                                            ? 'text-white shadow-sm'
                                             : 'bg-white text-slate-700 border border-blue-200/80 hover:border-blue-400 hover:bg-blue-50/70'
                                     }`}
                                     style={
@@ -458,7 +474,7 @@ export function GlobalOmniboxModal({
                                 >
                                     <span>{c.l}</span>
                                     <span
-                                        className={`px-1.5 py-[1px] rounded-full text-[9.5px] font-black ${
+                                        className={`px-1 rounded-full text-[8.5px] font-black ${
                                             active
                                                 ? 'bg-white/25 text-white'
                                                 : c.count > 0
@@ -475,14 +491,14 @@ export function GlobalOmniboxModal({
 
                     {/* Quick Probe Chips when Input Is Empty */}
                     {!query.trim() && (
-                        <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
-                            <span className="text-[10px] font-bold text-slate-500 mr-0.5">Quick jump:</span>
+                        <div className="flex flex-wrap items-center gap-1 mt-2">
+                            <span className="text-[9.5px] font-bold text-slate-500 mr-0.5">Quick jump:</span>
                             {QUICK_PROBES.map((probe) => (
                                 <button
                                     key={probe}
                                     type="button"
                                     onClick={() => setQuery(probe)}
-                                    className="px-2.5 py-0.5 rounded-full bg-white/90 hover:bg-cyan-50 border border-cyan-200/80 text-[10px] font-extrabold text-cyan-800 transition shadow-sm"
+                                    className="px-2 py-0.5 rounded-full bg-white hover:bg-cyan-50 border border-cyan-200/80 text-[9.5px] font-bold text-cyan-800 transition"
                                 >
                                     {probe}
                                 </button>
@@ -491,12 +507,12 @@ export function GlobalOmniboxModal({
                     )}
                 </div>
 
-                {/* Luminous Crystal Results Area */}
-                <div className="max-h-[395px] overflow-y-auto p-3 space-y-1.5 bg-gradient-to-b from-[#f8fbff] via-white to-[#f0fdf9] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-sky-200">
+                {/* Viewport-Bounded Scrollable Results Area */}
+                <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1 bg-gradient-to-b from-[#f8fbff] via-white to-[#f0fdf9] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-sky-200">
                     {loadingRemote && (
-                        <div className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-blue-50 via-cyan-50 to-emerald-50 border border-blue-200/80 text-xs font-black text-blue-700 flex items-center gap-2 shadow-sm">
-                            <LuSparkles size={14} className="animate-spin text-cyan-600" />
-                            <span>Scanning tenants, receipts, KCB STK pushes, rooms, penalties, expenses…</span>
+                        <div className="px-3 py-2 rounded-xl bg-gradient-to-r from-blue-50 via-cyan-50 to-emerald-50 border border-blue-200/80 text-[11px] font-bold text-blue-700 flex items-center gap-2">
+                            <LuSparkles size={12} className="animate-spin text-cyan-600" />
+                            <span>Scanning tenants, receipts, KCB STK pushes, rooms, penalties…</span>
                         </div>
                     )}
 
@@ -514,42 +530,28 @@ export function GlobalOmniboxModal({
                                     type="button"
                                     onMouseEnter={() => setActiveIndex(idx)}
                                     onClick={() => navigateTo(entry.href)}
-                                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-left transition-all ${
-                                        isFocused
-                                            ? 'text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] scale-[1.005]'
-                                            : 'bg-white hover:bg-sky-50/70 text-slate-800 border border-slate-200/80 shadow-[0_2px_8px_rgba(15,40,90,0.03)]'
-                                    }`}
-                                    style={
-                                        isFocused
-                                            ? {
-                                                  background:
-                                                      'linear-gradient(125deg, #2563eb 0%, #0ea5e9 55%, #10b981 100%)',
-                                              }
-                                            : undefined
-                                    }
+                                    className={getRowClasses(isFocused)}
+                                    style={isFocused ? focusedRowStyle : undefined}
                                 >
                                     <div
-                                        className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white"
+                                        className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-white"
                                         style={
                                             isFocused
-                                                ? {
-                                                      background: 'rgba(255,255,255,0.22)',
-                                                      border: '1px solid rgba(255,255,255,0.35)',
-                                                  }
+                                                ? focusedOrbStyle
                                                 : {
                                                       background:
                                                           'radial-gradient(circle at 30% 28%, #93c5fd 0%, #3b82f6 52%, #1d4ed8 100%)',
                                                       boxShadow:
-                                                          '0 5px 12px -3px rgba(37,99,235,0.42), inset 0 1px 2px rgba(255,255,255,0.65)',
+                                                          '0 4px 10px -2px rgba(37,99,235,0.4), inset 0 1px 1.5px rgba(255,255,255,0.65)',
                                                   }
                                         }
                                     >
-                                        <Icon size={16} />
+                                        <Icon size={13} />
                                     </div>
                                     <div className="flex-1 min-w-0">
                                         <div className="flex items-center gap-1.5">
                                             <span
-                                                className={`px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase border ${
+                                                className={`px-1.5 py-[1px] rounded text-[8.5px] font-black uppercase border ${
                                                     isFocused
                                                         ? 'bg-white/20 text-white border-white/30'
                                                         : 'bg-blue-50 text-blue-700 border-blue-200'
@@ -557,12 +559,12 @@ export function GlobalOmniboxModal({
                                             >
                                                 Module
                                             </span>
-                                            <p className="text-xs sm:text-[13px] font-black truncate">
+                                            <p className="text-[11.5px] font-extrabold truncate">
                                                 <HighlightText text={entry.label} query={query} active={isFocused} />
                                             </p>
                                         </div>
                                         <p
-                                            className={`text-[10.5px] font-mono truncate mt-0.5 ${
+                                            className={`text-[10px] font-mono truncate ${
                                                 isFocused ? 'text-white/90' : 'text-slate-400'
                                             }`}
                                         >
@@ -570,13 +572,11 @@ export function GlobalOmniboxModal({
                                         </p>
                                     </div>
                                     <span
-                                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black shrink-0 ${
-                                            isFocused
-                                                ? 'bg-white text-blue-700 shadow-sm'
-                                                : 'bg-slate-100 text-slate-600'
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-black shrink-0 ${
+                                            isFocused ? 'bg-white text-blue-700' : 'bg-slate-100 text-slate-600'
                                         }`}
                                     >
-                                        Open <LuArrowRight size={11} />
+                                        Open <LuArrowRight size={10} />
                                     </span>
                                 </button>
                             );
@@ -587,7 +587,7 @@ export function GlobalOmniboxModal({
                             label: 'Record',
                             icon: LuCreditCard,
                             orbBg: 'radial-gradient(circle at 30% 28%, #93c5fd 0%, #3b82f6 50%, #1d4ed8 100%)',
-                            orbShadow: '0 6px 14px -3px rgba(37,99,235,0.4)',
+                            orbShadow: '0 4px 10px -2px rgba(37,99,235,0.4)',
                             tagCls: 'bg-blue-50 text-blue-700 border-blue-200',
                         };
                         const CatIcon = meta.icon;
@@ -601,69 +601,55 @@ export function GlobalOmniboxModal({
                                 type="button"
                                 onMouseEnter={() => setActiveIndex(idx)}
                                 onClick={() => navigateTo(item.href)}
-                                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-left transition-all ${
-                                    isFocused
-                                        ? 'text-white shadow-[0_12px_28px_-6px_rgba(14,165,233,0.48)] scale-[1.005]'
-                                        : 'bg-white hover:bg-emerald-50/50 text-slate-800 border border-slate-200/80 shadow-[0_2px_8px_rgba(15,40,90,0.03)]'
-                                }`}
-                                style={
-                                    isFocused
-                                        ? {
-                                              background:
-                                                  'linear-gradient(125deg, #2563eb 0%, #0ea5e9 52%, #10b981 100%)',
-                                          }
-                                        : undefined
-                                }
+                                className={getRowClasses(isFocused)}
+                                style={isFocused ? focusedRowStyle : undefined}
                             >
                                 <div
-                                    className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white"
+                                    className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-white"
                                     style={
                                         isFocused
-                                            ? {
-                                                  background: 'rgba(255,255,255,0.22)',
-                                                  border: '1px solid rgba(255,255,255,0.35)',
-                                              }
+                                            ? focusedOrbStyle
                                             : {
                                                   background: meta.orbBg,
                                                   boxShadow: meta.orbShadow,
                                               }
                                     }
                                 >
-                                    <CatIcon size={16} />
+                                    <CatIcon size={13} />
                                 </div>
                                 <div className="flex-1 min-w-0">
                                     <div className="flex items-center gap-1.5">
                                         <span
-                                            className={`px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase border ${
+                                            className={`px-1.5 py-[1px] rounded text-[8.5px] font-black uppercase border ${
                                                 isFocused ? 'bg-white/20 text-white border-white/30' : meta.tagCls
                                             }`}
                                         >
                                             {meta.label}
                                         </span>
-                                        <p className="text-xs sm:text-[13px] font-black truncate">
+                                        <p className="text-[11.5px] font-extrabold truncate">
                                             <HighlightText text={item.title} query={query} active={isFocused} />
                                         </p>
                                     </div>
                                     <p
-                                        className={`text-[10.5px] font-medium truncate mt-0.5 ${
+                                        className={`text-[10px] font-medium truncate ${
                                             isFocused ? 'text-white/95' : 'text-slate-500'
                                         }`}
                                     >
                                         <HighlightText text={item.subtitle} query={query} active={isFocused} />
                                     </p>
                                 </div>
-                                <div className="flex items-center gap-1.5 shrink-0">
+                                <div className="flex items-center gap-1 shrink-0">
                                     <span
-                                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-black border ${
+                                        className={`px-2 py-0.5 rounded-full text-[9.5px] font-black border ${
                                             isFocused
-                                                ? 'bg-white text-blue-700 border-white shadow-sm'
+                                                ? 'bg-white text-blue-700 border-white'
                                                 : TONE_PILL[item.tone]
                                         }`}
                                     >
                                         {item.badge}
                                     </span>
                                     <LuArrowRight
-                                        size={13}
+                                        size={11}
                                         className={`transition-transform ${
                                             isFocused ? 'text-white translate-x-0.5' : 'text-slate-300'
                                         }`}
@@ -674,43 +660,43 @@ export function GlobalOmniboxModal({
                     })}
 
                     {!loadingRemote && flatList.length === 0 && (
-                        <div className="py-10 text-center bg-white rounded-2xl border border-blue-100">
+                        <div className="py-6 text-center bg-white rounded-xl border border-blue-100">
                             <div
-                                className="w-11 h-11 rounded-2xl mx-auto mb-2.5 flex items-center justify-center text-white"
+                                className="w-9 h-9 rounded-xl mx-auto mb-2 flex items-center justify-center text-white"
                                 style={{
                                     background: 'radial-gradient(circle at 30% 30%, #93c5fd 0%, #3b82f6 55%, #0ea5e9 100%)',
-                                    boxShadow: '0 6px 16px rgba(37,99,235,0.28)',
+                                    boxShadow: '0 4px 12px rgba(37,99,235,0.28)',
                                 }}
                             >
-                                <LuMapPin size={19} />
+                                <LuMapPin size={16} />
                             </div>
-                            <p className="text-xs font-black text-slate-700">
-                                No matching records or modules for &ldquo;{query}&rdquo;
+                            <p className="text-[11.5px] font-black text-slate-700">
+                                No matches for &ldquo;{query}&rdquo;
                             </p>
-                            <p className="text-[11px] text-slate-400 mt-1 px-4">
-                                Try searching by tenant name, phone number, M-Pesa receipt, CheckoutID, room, or estate
+                            <p className="text-[10px] text-slate-400 mt-0.5 px-4">
+                                Search by tenant, phone, M-Pesa receipt, CheckoutID, room, or estate
                             </p>
                         </div>
                     )}
                 </div>
 
-                {/* Bright Pearl Shortcut Footer */}
-                <div className="px-4 sm:px-5 py-2.5 bg-gradient-to-r from-[#f0f9ff] via-white to-[#ecfdf5] border-t border-blue-100/80 flex items-center justify-between text-[10px] text-slate-500 font-semibold flex-wrap gap-2">
-                    <div className="flex items-center gap-3">
+                {/* Locked Bright Pearl Footer */}
+                <div className="shrink-0 px-3.5 py-1.5 bg-gradient-to-r from-[#f0f9ff] via-white to-[#ecfdf5] border-t border-blue-100/80 flex items-center justify-between text-[9.5px] text-slate-500 font-semibold flex-wrap gap-2">
+                    <div className="flex items-center gap-2.5">
                         <span className="inline-flex items-center gap-1">
-                            <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-black shadow-sm">
+                            <kbd className="px-1 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-black">
                                 ↑↓
                             </kbd>{' '}
                             Navigate
                         </span>
                         <span className="inline-flex items-center gap-1">
-                            <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-black shadow-sm">
+                            <kbd className="px-1 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-black">
                                 Enter
                             </kbd>{' '}
-                            Jump to Record
+                            Jump
                         </span>
                         <span className="inline-flex items-center gap-1">
-                            <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-black shadow-sm">
+                            <kbd className="px-1 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-black">
                                 Esc
                             </kbd>{' '}
                             Close
@@ -718,8 +704,8 @@ export function GlobalOmniboxModal({
                     </div>
                     <span className="font-black bg-gradient-to-r from-blue-600 to-emerald-600 bg-clip-text text-transparent">
                         {query.trim().length < 2
-                            ? 'Type 2+ chars to search entire database'
-                            : `${visibleRemote.length} live database hits`}
+                            ? 'Type 2+ chars to search entire DB'
+                            : `${visibleRemote.length} live DB hits`}
                     </span>
                 </div>
             </div>
