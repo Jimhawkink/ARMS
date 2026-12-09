@@ -13,6 +13,7 @@ import {
 } from '@/lib/supabase';
 import toast from 'react-hot-toast';
 import { topProgress } from '@/components/TopProgressBar';
+import { useGlobalSearchSync } from '@/lib/useGlobalSearchSync';
 import { FiEdit2, FiMapPin, FiPlus, FiSave, FiTrash2, FiX } from 'react-icons/fi';
 import {
     LuArrowRight,
@@ -71,6 +72,7 @@ export default function LocationsPage() {
     const [compact, setCompact] = useState(false);
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
+    useGlobalSearchSync((q) => { setSearch(q); setPage(1); });
 
     // Add/Edit Modal state
     const [showModal, setShowModal] = useState(false);

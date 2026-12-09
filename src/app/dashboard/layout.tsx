@@ -14,6 +14,7 @@ import {
     type LicensePayload,
 } from '@/lib/rbac';
 import { ArmsBottomTaskbar } from '@/components/dashboard/ArmsBottomTaskbar';
+import { GlobalOmniboxModal } from '@/components/dashboard/GlobalOmniboxModal';
 import toast from 'react-hot-toast';
 import {
     LuBell,
@@ -369,7 +370,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const [showNewActionMenu, setShowNewActionMenu] = useState(false);
     const [showUserMenu, setShowUserMenu] = useState(false);
     const [paletteOpen, setPaletteOpen] = useState(false);
-    const [paletteQuery, setPaletteQuery] = useState('');
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [pageLoading, setPageLoading] = useState(false);
 
@@ -399,9 +399,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             }
         };
         const onKey = (e: KeyboardEvent) => {
+            const tag = (e.target as HTMLElement)?.tagName?.toLowerCase() || '';
+            const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select';
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
                 e.preventDefault();
                 setPaletteOpen((v) => !v);
+            } else if (!isTyping && e.key === '/') {
+                e.preventDefault();
+                setPaletteOpen(true);
             } else if (e.key === 'Escape') {
                 setPaletteOpen(false);
                 setShowLocDropdown(false);
@@ -713,14 +718,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         () => MENU_GROUPS.flatMap((g) => g.items).filter((item) => isItemVisible(item.requiredPerm)),
         [isItemVisible]
     );
-
-    const paletteItems = useMemo(() => {
-        const q = paletteQuery.trim().toLowerCase();
-        if (!q) return visibleItemsAll;
-        return visibleItemsAll.filter(
-            (i) => i.label.toLowerCase().includes(q) || i.keywords.toLowerCase().includes(q)
-        );
-    }, [visibleItemsAll, paletteQuery]);
 
     const selectedLocName = locations.find((l) => l.location_id === selectedLocation)?.location_name || 'All Estates';
     const clientName = user?.isSuperAdmin ? 'Alpha Solutions' : license?.clientName || null;
@@ -1235,13 +1232,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                                 </button>
 
                                 <div
-                                    className="hidden sm:flex items-center gap-3 bg-[#f5f8fd] hover:bg-white border border-slate-200/90 rounded-full px-4 py-1.5 w-44 md:w-64 xl:w-80 cursor-pointer shadow-[inset_0_1px_2px_rgba(15,23,42,0.03),0_2px_8px_rgba(30,64,175,0.06)] transition-all duration-200 group"
+                                    className="hidden sm:flex items-center gap-3 bg-[#f5f8fd] hover:bg-white border border-slate-200/90 rounded-full px-4 py-1.5 w-48 md:w-72 xl:w-96 cursor-pointer shadow-[inset_0_1px_2px_rgba(15,23,42,0.03),0_2px_8px_rgba(30,64,175,0.06)] transition-all duration-200 group"
                                     onClick={() => setPaletteOpen(true)}
-                                    title="Command Palette (Ctrl+K)"
+                                    title="Search Everything (Ctrl+K or /)"
                                 >
                                     <LuSearch className="text-slate-500 group-hover:text-emerald-600 transition-colors shrink-0" size={15} />
                                     <span className="text-xs text-slate-500 group-hover:text-slate-700 select-none flex-1 font-medium truncate">
-                                        Search tenants, bills, KCB, reports...
+                                        Search tenants, receipts, KCB, rooms, penalties…
                                     </span>
                                     <span className="text-[10px] text-slate-600 font-mono font-bold bg-white px-2.5 py-0.5 rounded-full border border-slate-200/90 shrink-0">
                                         Ctrl + K
@@ -1540,74 +1537,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <ArmsBottomTaskbar />
             </main>
 
-            {/* Ctrl+K Command Palette */}
-            {paletteOpen && (
-                <div
-                    className="fixed inset-0 z-[120] bg-slate-900/55 backdrop-blur-sm flex items-start justify-center pt-20 p-4"
-                    onClick={() => setPaletteOpen(false)}
-                >
-                    <div
-                        className="bg-white rounded-[24px] border border-white shadow-[0_24px_60px_rgba(4,17,48,0.35)] w-full max-w-lg overflow-hidden"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="flex items-center gap-2.5 px-4 py-3.5 border-b border-slate-100 bg-[#f8faff]">
-                            <LuSearch className="w-4 h-4 text-blue-600" />
-                            <input
-                                autoFocus
-                                value={paletteQuery}
-                                onChange={(e) => setPaletteQuery(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter' && paletteItems.length > 0) {
-                                        e.preventDefault();
-                                        const first = paletteItems[0];
-                                        setPaletteOpen(false);
-                                        setPaletteQuery('');
-                                        router.push(first.href);
-                                    }
-                                }}
-                                placeholder="Jump to module (e.g. Tenants, Payments, KCB, Penalties)..."
-                                className="flex-1 text-sm font-medium bg-transparent focus:outline-none text-slate-800 placeholder-slate-400"
-                            />
-                            <button
-                                type="button"
-                                onClick={() => setPaletteOpen(false)}
-                                className="text-[10px] font-black text-slate-500 bg-white px-2 py-0.5 rounded-full border border-slate-200"
-                            >
-                                ESC
-                            </button>
-                        </div>
-                        <div className="max-h-80 overflow-y-auto p-2 space-y-0.5">
-                            {paletteItems.map((item) => {
-                                const Icon = item.icon;
-                                return (
-                                    <Link
-                                        key={item.href}
-                                        href={item.href}
-                                        onClick={() => {
-                                            setPaletteOpen(false);
-                                            setPaletteQuery('');
-                                        }}
-                                        className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition-colors"
-                                    >
-                                        <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center flex-shrink-0">
-                                            <Icon size={16} />
-                                        </div>
-                                        <span className="flex-1">{item.label}</span>
-                                        <span className="text-[10px] text-slate-400 font-mono">
-                                            {item.href.replace('/dashboard', '') || '/'}
-                                        </span>
-                                    </Link>
-                                );
-                            })}
-                            {paletteItems.length === 0 && (
-                                <p className="text-center text-xs text-slate-400 py-8 font-medium">
-                                    No matching modules found
-                                </p>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            )}
+            {/* Global Everything Omnibox (Ctrl+K) */}
+            <GlobalOmniboxModal
+                open={paletteOpen}
+                onClose={() => setPaletteOpen(false)}
+                modules={visibleItemsAll}
+                selectedLocation={selectedLocation}
+                isItemVisible={isItemVisible}
+            />
         </div>
     );
 }

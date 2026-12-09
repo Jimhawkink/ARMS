@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { getLocations, getSettings } from '@/lib/supabase';
 import toast from 'react-hot-toast';
 import { topProgress } from '@/components/TopProgressBar';
+import { useGlobalSearchSync } from '@/lib/useGlobalSearchSync';
 import {
     FiCheckSquare,
     FiEdit2,
@@ -317,6 +318,7 @@ export default function UnitsPage() {
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
     const [estateCardPage, setEstateCardPage] = useState(1);
+    useGlobalSearchSync((q) => { setSearch(q); setPage(1); });
     const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
 
     // Modals

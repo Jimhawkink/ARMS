@@ -14,6 +14,7 @@ import {
     supabase,
 } from '@/lib/supabase';
 import toast from 'react-hot-toast';
+import { useGlobalSearchSync } from '@/lib/useGlobalSearchSync';
 import {
     FiPlus,
     FiEdit2,
@@ -405,6 +406,7 @@ export default function PaymentsPage() {
     const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
     const [page, setPage] = useState(1);
     const [perPage, setPerPage] = useState(10);
+    useGlobalSearchSync((q) => { setSearchQuery(q); setPage(1); });
 
     const loadData = useCallback(async (locId?: number | null, forceRefresh = false, silent = false) => {
         if (!silent) setLoading(true);

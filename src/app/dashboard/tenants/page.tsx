@@ -10,6 +10,7 @@ import {
 import { hashPassword } from '@/lib/password';
 import toast from 'react-hot-toast';
 import { topProgress } from '@/components/TopProgressBar';
+import { useGlobalSearchSync } from '@/lib/useGlobalSearchSync';
 import {
     FiArrowUpRight,
     FiDownload,
@@ -157,6 +158,7 @@ export default function TenantsPage() {
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
     const [subPage, setSubPage] = useState(1);
+    useGlobalSearchSync((q) => { setSearch(q); setPage(1); setSubPage(1); });
 
     // ── Bulk Selection State ──
     const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());

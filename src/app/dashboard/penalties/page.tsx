@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { topProgress } from '@/components/TopProgressBar';
+import { useGlobalSearchSync } from '@/lib/useGlobalSearchSync';
 import { getLocations, getSettings, supabase } from '@/lib/supabase';
 import { UltraHeroCard } from '@/components/dashboard/UltraHeroCard';
 import { AuroraSelect, type AuroraSelectOption } from '@/components/ui/AuroraSelect';
@@ -107,6 +108,7 @@ export default function PenaltiesPage() {
     const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(35);
+    useGlobalSearchSync((q) => { setSearch(q); setPage(1); });
 
     // Modals
     const [selectedTenantDetails, setSelectedTenantDetails] = useState<any>(null);

@@ -13,6 +13,7 @@ import {
     getTenants,
     getArrearsPaymentsDetail,
     getNetRevenueSummary,
+    supabase,
 } from '@/lib/supabase';
 import {
     Chart as ChartJS,
@@ -45,6 +46,11 @@ import { KcbTillsDashPanel, type KcbSummary } from '@/components/dashboard/KcbTi
 import { C2BUnlinkedFeedCard } from '@/components/dashboard/C2BUnlinkedFeedCard';
 import { AuroraPagination } from '@/components/dashboard/AuroraPagination';
 import { UltraModuleMatrix, type ArmsModuleMatrixData } from '@/components/dashboard/UltraModuleMatrix';
+import { AuroraSelect, type AuroraSelectOption } from '@/components/ui/AuroraSelect';
+import {
+    UltraCommandLaunchpad,
+    ExecutiveIntelligenceStrip,
+} from '@/components/dashboard/UltraCommandLaunchpad';
 import {
     LuActivity,
     LuArrowRight,
@@ -261,6 +267,23 @@ export default function DashboardPage() {
         return () => window.removeEventListener('arms-location-change', handler);
     }, [loadData]);
 
+    // Real-time stream for live dashboard updates
+    useEffect(() => {
+        const channel = supabase
+            .channel('dashboard-overview-realtime')
+            .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'arms_payments' }, () => {
+                loadData(scopedLocationId, true);
+            })
+            .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'arms_kcb_stk_requests' }, () => {
+                loadData(scopedLocationId, true);
+            })
+            .subscribe();
+
+        return () => {
+            supabase.removeChannel(channel);
+        };
+    }, [loadData, scopedLocationId]);
+
     // Live search suggestions
     useEffect(() => {
         if (!searchQuery.trim()) {
@@ -362,7 +385,10 @@ export default function DashboardPage() {
     const vacantUnitsCount = Math.max(0, totalUnitsCount - activeTenantsCount);
     const occupancyRate = totalUnitsCount > 0 ? Math.round((activeTenantsCount / totalUnitsCount) * 100) : 0;
     const tenantsNewToday = stats?.tenantsNewToday || 0;
-    const todayStr = new Date().toISOString().split('T')[0];
+    const nowLocalDate = new Date();
+    const todayStr = `${nowLocalDate.getFullYear()}-${String(nowLocalDate.getMonth() + 1).padStart(2, '0')}-${String(
+        nowLocalDate.getDate()
+    ).padStart(2, '0')}`;
 
     const paidTodayPayments = recentPayments.filter((p: any) => p.payment_date?.startsWith(todayStr));
     const paidTodayAmount = paidTodayPayments.reduce((s: number, p: any) => s + (p.amount || 0), 0);
@@ -1002,53 +1028,62 @@ export default function DashboardPage() {
                                                 </button>
                                             ))}
                                         </div>
+                                        <div className="px-4 py-2 bg-[#f8faff] border-t border-slate-100 text-[10px] font-bold text-blue-700 flex items-center justify-between">
+                                            <span>Need receipts, KCB STK IDs, penalties, or rooms?</span>
+                                            <span className="font-mono font-black bg-white px-2 py-0.5 rounded border border-blue-200">
+                                                Press Ctrl + K
+                                            </span>
+                                        </div>
                                     </div>
                                 )}
                             </div>
 
-                            {/* Icon-Badged Estate Selector */}
-                            <div className="relative flex items-center bg-[#f8faff] border border-blue-200/80 rounded-2xl pl-2.5 pr-7 py-2 shadow-xs">
-                                <span className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center mr-2 shrink-0">
-                                    <LuBuilding2 size={12} />
-                                </span>
-                                <select
+                            {/* AuroraSelect Estate Selector */}
+                            <div className="w-full sm:w-48">
+                                <AuroraSelect
                                     value={filterLocation}
-                                    onChange={(e) => {
-                                        setFilterLocation(e.target.value);
+                                    onChange={(val) => {
+                                        setFilterLocation(val);
                                         setGridPage(1);
                                         setOverduePage(1);
                                     }}
-                                    className="appearance-none bg-transparent text-xs font-extrabold text-slate-800 focus:outline-none pr-3 cursor-pointer"
-                                >
-                                    <option value="">All Estates ({locations.length})</option>
-                                    {locations.map((l) => (
-                                        <option key={l.location_id} value={String(l.location_id)}>
-                                            {l.location_name}
-                                        </option>
-                                    ))}
-                                </select>
-                                <LuChevronDown size={13} className="absolute right-2.5 text-slate-400 pointer-events-none" />
+                                    options={[
+                                        {
+                                            value: '',
+                                            label: `All Estates (${locations.length})`,
+                                            badge: `${locations.length}`,
+                                            badgeTone: 'emerald',
+                                        },
+                                        ...locations.map((l) => ({
+                                            value: String(l.location_id),
+                                            label: l.location_name,
+                                        })),
+                                    ]}
+                                    accentColor="emerald"
+                                    icon={<LuBuilding2 size={13} />}
+                                    iconBgClass="bg-emerald-100 text-emerald-700"
+                                />
                             </div>
 
-                            {/* Icon-Badged Folio Status Selector */}
-                            <div className="relative flex items-center bg-[#f8faff] border border-blue-200/80 rounded-2xl pl-2.5 pr-7 py-2 shadow-xs">
-                                <span className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center mr-2 shrink-0">
-                                    <LuCircleCheck size={12} />
-                                </span>
-                                <select
+                            {/* AuroraSelect Folio Status Selector */}
+                            <div className="w-full sm:w-44">
+                                <AuroraSelect
                                     value={filterStatusLevel}
-                                    onChange={(e) => {
-                                        setFilterStatusLevel(e.target.value);
+                                    onChange={(val) => {
+                                        setFilterStatusLevel(val);
                                         setGridPage(1);
                                     }}
-                                    className="appearance-none bg-transparent text-xs font-extrabold text-slate-800 focus:outline-none pr-3 cursor-pointer"
-                                >
-                                    <option value="all">All Folio Statuses</option>
-                                    <option value="unpaid">Unpaid / Overdue</option>
-                                    <option value="paid">Fully Paid</option>
-                                    <option value="partial">Partial Settlement</option>
-                                </select>
-                                <LuChevronDown size={13} className="absolute right-2.5 text-slate-400 pointer-events-none" />
+                                    options={[
+                                        { value: 'all', label: 'All Folio Statuses' },
+                                        { value: 'unpaid', label: 'Unpaid / Overdue', badge: 'Due', badgeTone: 'rose' },
+                                        { value: 'paid', label: 'Fully Paid', badge: 'Clear', badgeTone: 'emerald' },
+                                        { value: 'partial', label: 'Partial Settlement', badge: 'Part', badgeTone: 'amber' },
+                                    ]}
+                                    accentColor="indigo"
+                                    searchable={false}
+                                    icon={<LuCircleCheck size={13} />}
+                                    iconBgClass="bg-indigo-100 text-indigo-700"
+                                />
                             </div>
 
                             <button
@@ -1105,23 +1140,24 @@ export default function DashboardPage() {
                                         className="w-full bg-transparent text-xs font-bold text-slate-800 focus:outline-none"
                                     />
                                 </div>
-                                <div className="bg-[#f8faff] border border-slate-200/90 rounded-2xl px-3 py-2 relative">
-                                    <label className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-rose-600 mb-1">
-                                        <LuShieldAlert size={11} /> Debt Bracket
-                                    </label>
-                                    <select
+                                <div>
+                                    <AuroraSelect
                                         value={filterArrears}
-                                        onChange={(e) => {
-                                            setFilterArrears(e.target.value);
+                                        onChange={(val) => {
+                                            setFilterArrears(val);
                                             setGridPage(1);
                                         }}
-                                        className="w-full bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
-                                    >
-                                        <option value="">All Debt Amounts</option>
-                                        <option value="below5k">Under KES 5,000</option>
-                                        <option value="5kto10k">KES 5,000 – 10,000</option>
-                                        <option value="above10k">Over KES 10,000</option>
-                                    </select>
+                                        options={[
+                                            { value: '', label: 'All Debt Brackets' },
+                                            { value: 'below5k', label: 'Under KES 5,000' },
+                                            { value: '5kto10k', label: 'KES 5,000 – 10,000' },
+                                            { value: 'above10k', label: 'Over KES 10,000' },
+                                        ]}
+                                        accentColor="indigo"
+                                        searchable={false}
+                                        icon={<LuShieldAlert size={12} />}
+                                        iconBgClass="bg-rose-100 text-rose-700"
+                                    />
                                 </div>
                             </div>
                         )}
@@ -1221,66 +1257,26 @@ export default function DashboardPage() {
                 />
             </div>
 
-            {/* ── 4. QUICK COMMAND LAUNCHPAD (14 SOLID SQUIRCLE TILES) ── */}
-            <div className="bg-white/90 backdrop-blur-xl border border-white/95 shadow-[0_4px_24px_rgba(20,50,120,0.06),0_1px_3px_rgba(0,0,0,0.03)] rounded-[22px] px-5 py-3.5">
-                <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                        <LuZap size={16} className="text-blue-600" />
-                        <h2 className="text-xs font-black text-slate-800 tracking-tight">
-                            Quick Command Launchpad (14 Modules)
-                        </h2>
-                    </div>
-                    <Link
-                        href="/dashboard/reports"
-                        className="text-[11px] font-bold text-blue-600 hover:text-blue-700 inline-flex items-center gap-1"
-                    >
-                        <span>Financial Reports</span> <LuArrowRight size={12} />
-                    </Link>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2.5">
-                    {[
-                        { label: 'Payments', href: '/dashboard/payments', icon: LuWallet, color: '#059669', bg: 'linear-gradient(180deg, #f0fdf4 0%, #dcfce7 100%)', border: '#86efac' },
-                        { label: 'Tenants', href: '/dashboard/tenants', icon: LuUsers, color: '#1d4ed8', bg: 'linear-gradient(180deg, #f0f7ff 0%, #e0efff 100%)', border: '#bfdbfe' },
-                        { label: 'Billing', href: '/dashboard/billing', icon: LuFileText, color: '#4338ca', bg: 'linear-gradient(180deg, #eef2ff 0%, #e0e7ff 100%)', border: '#c7d2fe' },
-                        { label: 'Units', href: '/dashboard/units', icon: LuHouse, color: '#0284c7', bg: 'linear-gradient(180deg, #f0f9ff 0%, #e0f2fe 100%)', border: '#bae6fd' },
-                        { label: 'Estates', href: '/dashboard/locations', icon: LuBuilding2, color: '#0f766e', bg: 'linear-gradient(180deg, #f0fdfa 0%, #ccfbf1 100%)', border: '#99f6e4' },
-                        { label: 'KCB Tills', href: '/dashboard/kcb-transactions', icon: LuCreditCard, color: '#0891b2', bg: 'linear-gradient(180deg, #ecfeff 0%, #cffafe 100%)', border: '#a5f3fc' },
-                        { label: 'M-Pesa Txns', href: '/dashboard/mpesa-transactions', icon: LuSmartphone, color: '#10b981', bg: 'linear-gradient(180deg, #f0fdf4 0%, #bbf7d0 100%)', border: '#86efac' },
-                        { label: 'Unpaid Rent', href: '/dashboard/unpaid', icon: LuTriangleAlert, color: '#e11d48', bg: 'linear-gradient(180deg, #fff1f2 0%, #ffe4e6 100%)', border: '#fecdd3' },
-                        { label: 'Penalties', href: '/dashboard/penalties', icon: LuZap, color: '#d97706', bg: 'linear-gradient(180deg, #fffbeb 0%, #fef3c7 100%)', border: '#fde68a' },
-                        { label: 'Prepayments', href: '/dashboard/prepayments', icon: LuCalendar, color: '#7c3aed', bg: 'linear-gradient(180deg, #faf5ff 0%, #ede9fe 100%)', border: '#ddd6fe' },
-                        { label: 'Utilities', href: '/dashboard/utilities', icon: LuDroplet, color: '#0284c7', bg: 'linear-gradient(180deg, #f0f9ff 0%, #dbeafe 100%)', border: '#93c5fd' },
-                        { label: 'Tenant Chat', href: '/dashboard/chats', icon: LuMessageSquare, color: '#4f46e5', bg: 'linear-gradient(180deg, #eef2ff 0%, #e0e7ff 100%)', border: '#c7d2fe' },
-                        { label: 'SMS Hub', href: '/dashboard/sms', icon: LuSend, color: '#ea580c', bg: 'linear-gradient(180deg, #fff7ed 0%, #ffedd5 100%)', border: '#fed7aa' },
-                        { label: 'Analytics', href: '/dashboard/analytics', icon: LuChartColumn, color: '#2563eb', bg: 'linear-gradient(180deg, #f0f7ff 0%, #dbeafe 100%)', border: '#93c5fd' },
-                    ].map((btn) => {
-                        const Icon = btn.icon;
-                        return (
-                            <Link
-                                key={btn.href}
-                                href={btn.href}
-                                className="group/btn flex flex-col items-center justify-center p-3 rounded-[16px] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md text-center"
-                                style={{
-                                    background: btn.bg,
-                                    border: `1px solid ${btn.border}`,
-                                    boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.9)',
-                                }}
-                            >
-                                <div
-                                    className="w-9 h-9 rounded-xl flex items-center justify-center mb-1 group-hover/btn:scale-105 transition-transform"
-                                    style={{ color: btn.color }}
-                                >
-                                    <Icon size={20} />
-                                </div>
-                                <span className="text-[10px] font-black text-slate-700 leading-tight whitespace-nowrap group-hover/btn:text-blue-700">
-                                    {btn.label}
-                                </span>
-                            </Link>
-                        );
-                    })}
-                </div>
-            </div>
+            {/* ── 4. EXECUTIVE 3D-ORB QUICK COMMAND LAUNCHPAD (14 MODULES) ── */}
+            <UltraCommandLaunchpad
+                metrics={{
+                    monthlyCollected: stats?.monthlyCollected || 0,
+                    monthlyBilled: stats?.monthlyBilled || 0,
+                    paidTodayCount,
+                    activeTenants: activeTenantsCount,
+                    tenantsNewToday,
+                    collectionRate: collRate,
+                    totalUnits: totalUnitsCount,
+                    vacantUnits: vacantUnitsCount,
+                    locationsCount: locations.length,
+                    kcbTillTotal: kcbSummary.totalAmount,
+                    kcbTillCount: kcbSummary.tillCount,
+                    mpesaAdoptionRate,
+                    overdueCount: filteredOverdue.length,
+                    totalArrears: totalArrearsFromCalc,
+                    totalPenalties: totalPenaltiesFromCalc,
+                }}
+            />
 
             {/* ── 5. 3 COMPACT HEALTH, BILLING CYCLE & LIVE COLLECTION FEED CARDS ── */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
@@ -1370,6 +1366,22 @@ export default function DashboardPage() {
                     </p>
                 </div>
             </div>
+
+            {/* ── 5b. PREDICTIVE CASHFLOW & RISK INTELLIGENCE STRIP ── */}
+            <ExecutiveIntelligenceStrip
+                monthlyCollected={stats?.monthlyCollected || 0}
+                monthlyBilled={stats?.monthlyBilled || 0}
+                currentDay={currentDay}
+                daysInMonth={daysInMonth}
+                criticalTenantsCount={filteredOverdue.filter((t: any) => (t.monthsOwed || 0) >= 2).length}
+                criticalDebtSum={filteredOverdue
+                    .filter((t: any) => (t.monthsOwed || 0) >= 2)
+                    .reduce((s: number, t: any) => s + (Number(t.totalOwed) || 0), 0)}
+                vacantUnitsCount={vacantUnitsCount}
+                vacancyOpportunityLoss={vacancyOpportunityLoss}
+                operatingMargin={operatingMargin}
+                mpesaAdoptionRate={mpesaAdoptionRate}
+            />
 
             {/* ── 6. PILL TAB NAVIGATION ── */}
             <div className="bg-white/90 backdrop-blur-xl border border-white/95 rounded-[24px] p-1.5 shadow-[0_4px_24px_rgba(20,50,120,0.06)] flex items-center gap-1.5 overflow-x-auto">

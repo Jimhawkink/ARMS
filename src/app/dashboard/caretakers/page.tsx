@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { getCaretakers, addCaretaker, updateCaretaker, getCaretakerSalaries, recordCaretakerSalary, getLocations } from '@/lib/supabase';
 import toast from 'react-hot-toast';
 import { topProgress } from '@/components/TopProgressBar';
+import { useGlobalSearchSync } from '@/lib/useGlobalSearchSync';
 import { FiUserCheck, FiPlus, FiDollarSign, FiRefreshCw, FiSearch, FiChevronLeft, FiChevronRight, FiX, FiSave } from 'react-icons/fi';
 
 const C = {
@@ -34,6 +35,7 @@ export default function CaretakersPage() {
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
+    useGlobalSearchSync((q) => { setSearch(q); setPage(1); });
 
     const loadData = useCallback(async (locId?: number | null) => {
         setLoading(true);
