@@ -815,10 +815,13 @@ export default function DashboardPage() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                         <div
-                            className="w-11 h-11 rounded-2xl text-white flex items-center justify-center shrink-0 shadow-md"
-                            style={{ background: 'linear-gradient(135deg, #071b45 0%, #1d4ed8 55%, #059669 100%)' }}
+                            className="w-11 h-11 rounded-2xl text-white flex items-center justify-center shrink-0"
+                            style={{
+                                background: 'radial-gradient(circle at 32% 28%, #7dd3fc 0%, #2563eb 50%, #10b981 100%)',
+                                boxShadow: '0 8px 20px -4px rgba(37,99,235,0.45), inset 0 2px 3px rgba(255,255,255,0.7)',
+                            }}
                         >
-                            <LuSparkles size={20} className="text-emerald-300" />
+                            <LuSparkles size={20} />
                         </div>
                         <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
@@ -888,9 +891,11 @@ export default function DashboardPage() {
                                     className={`text-left p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 ${
                                         isSelected
                                             ? isFirst
-                                                ? 'border-emerald-400 bg-gradient-to-r from-emerald-50/90 to-teal-50/70 shadow-sm ring-1 ring-emerald-400/40'
-                                                : 'border-blue-400 bg-gradient-to-r from-blue-50/90 to-indigo-50/70 shadow-sm ring-1 ring-blue-400/40'
-                                            : 'border-slate-200/80 bg-[#f8faff] hover:bg-blue-50/40'
+                                                ? 'border-emerald-400 bg-gradient-to-r from-emerald-50 to-teal-50 shadow-sm ring-1 ring-emerald-400/40'
+                                                : 'border-blue-400 bg-gradient-to-r from-blue-50 to-cyan-50 shadow-sm ring-1 ring-blue-400/40'
+                                            : isFirst
+                                              ? 'border-emerald-200/80 bg-gradient-to-r from-white to-emerald-50/40 hover:border-emerald-400 shadow-sm'
+                                              : 'border-blue-200/80 bg-gradient-to-r from-white to-blue-50/40 hover:border-blue-400 shadow-sm'
                                     }`}
                                 >
                                     <div className="min-w-0">
@@ -959,7 +964,7 @@ export default function DashboardPage() {
                     <div className="pt-3.5 border-t border-slate-100/90 space-y-3">
                         <div className="flex items-center gap-2.5 flex-wrap xl:flex-nowrap">
                             <div className="relative flex-1 min-w-[230px]" ref={searchRef}>
-                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-xs pointer-events-none">
+                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg bg-gradient-to-br from-blue-600 to-cyan-500 text-white flex items-center justify-center shadow-sm pointer-events-none">
                                     <LuSearch size={12} />
                                 </span>
                                 <input
@@ -975,7 +980,7 @@ export default function DashboardPage() {
                                         if (searchQuery.trim() && searchResults.length > 0) setShowSearchDropdown(true);
                                     }}
                                     placeholder="Search tenant name, unit number, phone, estate..."
-                                    className="w-full pl-10 pr-8 py-2.5 bg-[#f8faff] border border-blue-200/80 rounded-2xl text-xs font-bold text-slate-800 placeholder-slate-400 shadow-xs focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                                    className="w-full pl-10 pr-8 py-2 bg-white border border-blue-200/80 rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 shadow-sm focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
                                 />
                                 {searchQuery && (
                                     <button
@@ -1091,7 +1096,7 @@ export default function DashboardPage() {
                                 onClick={() => setShowAdvancedFilters((f) => !f)}
                                 className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-black border transition-all ${
                                     showAdvancedFilters
-                                        ? 'bg-gradient-to-r from-[#071b45] to-[#1d4ed8] text-white border-transparent shadow-md'
+                                        ? 'bg-gradient-to-r from-blue-600 to-cyan-500 text-white border-transparent shadow-md'
                                         : 'bg-[#f8faff] border-blue-200/80 text-slate-700 hover:border-blue-400'
                                 }`}
                             >
@@ -1603,26 +1608,34 @@ export default function DashboardPage() {
             {(activeTab === 'overview' || activeTab === 'kcb') && (
                 <div className="grid grid-cols-1 lg:grid-cols-4 gap-3.5">
                     <div className="lg:col-span-2 bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col">
+                        <div className="h-1 w-full" style={{ background: 'linear-gradient(90deg, #2563eb, #06b6d4, #10b981)' }} />
                         <div
-                            className="flex items-center justify-between px-4 py-3 text-white"
-                            style={{ background: 'linear-gradient(115deg, #071b45 0%, #1d4ed8 65%, #059669 100%)' }}
+                            className="flex items-center justify-between px-4 py-3 border-b border-slate-100"
+                            style={{ background: 'linear-gradient(135deg, #ffffff 0%, #eff6ff 55%, #ecfdf5 100%)' }}
                         >
-                            <div className="flex items-center gap-2 min-w-0">
-                                <span className="w-7 h-7 rounded-lg bg-white/15 border border-white/20 text-emerald-300 flex items-center justify-center shrink-0">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                <span
+                                    className="w-8 h-8 rounded-xl text-white flex items-center justify-center shrink-0"
+                                    style={{
+                                        background: 'radial-gradient(circle at 32% 28%, #93c5fd 0%, #2563eb 52%, #1d4ed8 100%)',
+                                        boxShadow: '0 6px 14px -3px rgba(37,99,235,0.45), inset 0 1.5px 2px rgba(255,255,255,0.7)',
+                                    }}
+                                >
                                     <LuChartBar size={14} />
                                 </span>
                                 <div className="min-w-0">
-                                    <p className="text-xs font-black tracking-tight text-white truncate">
+                                    <p className="text-xs font-black tracking-tight text-slate-900 truncate">
                                         Rent Collected vs KCB / M-Pesa Digital
                                     </p>
-                                    <p className="text-[10px] text-blue-100/80 font-medium truncate">
+                                    <p className="text-[10px] text-slate-500 font-medium truncate">
                                         Monthly settlements &amp; instant digital mix
                                     </p>
                                 </div>
                             </div>
                             <Link
                                 href="/dashboard/kcb-transactions"
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-black bg-white/15 hover:bg-white/25 text-white border border-white/20 shrink-0 transition"
+                                className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-[10.5px] font-black text-white shadow-sm shrink-0 hover:scale-[1.02] transition"
+                                style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)' }}
                             >
                                 <span>KCB Ledger</span>
                                 <LuChevronRight size={11} />
@@ -1648,17 +1661,19 @@ export default function DashboardPage() {
                     </div>
 
                     <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col justify-between">
+                        <div className="h-1 w-full" style={{ background: 'linear-gradient(90deg, #10b981, #06b6d4, #3b82f6)' }} />
                         <div
-                            className="flex items-center justify-between px-4 py-3 text-white"
-                            style={{ background: 'linear-gradient(115deg, #065f46 0%, #0f172a 70%, #1d4ed8 100%)' }}
+                            className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100"
+                            style={{ background: 'linear-gradient(135deg, #ffffff 0%, #ecfdf5 55%, #eff6ff 100%)' }}
                         >
                             <div>
-                                <p className="text-xs font-black tracking-tight text-white">Channel Mix</p>
-                                <p className="text-[10px] text-blue-100/80 font-medium">12-mo volume split</p>
+                                <p className="text-xs font-black tracking-tight text-slate-900">Channel Mix</p>
+                                <p className="text-[10px] text-slate-500 font-medium">12-mo volume split</p>
                             </div>
                             <Link
                                 href="/dashboard/analytics"
-                                className="px-2.5 py-1 rounded-full text-[10.5px] font-black bg-white/15 hover:bg-white/25 text-white border border-white/20 inline-flex items-center gap-0.5 transition"
+                                className="px-2.5 py-1 rounded-full text-[10px] font-black text-white shadow-sm inline-flex items-center gap-0.5 hover:scale-[1.02] transition"
+                                style={{ background: 'linear-gradient(135deg, #059669 0%, #0ea5e9 100%)' }}
                             >
                                 Details <LuChevronRight size={10} />
                             </Link>
@@ -1691,17 +1706,19 @@ export default function DashboardPage() {
                     </div>
 
                     <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col justify-between">
+                        <div className="h-1 w-full" style={{ background: 'linear-gradient(90deg, #2563eb, #06b6d4, #10b981)' }} />
                         <div
-                            className="flex items-center justify-between px-4 py-3 text-white"
-                            style={{ background: 'linear-gradient(115deg, #1d4ed8 0%, #0f172a 70%, #059669 100%)' }}
+                            className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100"
+                            style={{ background: 'linear-gradient(135deg, #ffffff 0%, #eff6ff 55%, #ecfeff 100%)' }}
                         >
                             <div>
-                                <p className="text-xs font-black tracking-tight text-white">Unit Occupancy</p>
-                                <p className="text-[10px] text-blue-100/80 font-medium">Portfolio capacity</p>
+                                <p className="text-xs font-black tracking-tight text-slate-900">Unit Occupancy</p>
+                                <p className="text-[10px] text-slate-500 font-medium">Portfolio capacity</p>
                             </div>
                             <Link
                                 href="/dashboard/units"
-                                className="px-2.5 py-1 rounded-full text-[10.5px] font-black bg-white/15 hover:bg-white/25 text-white border border-white/20 inline-flex items-center gap-0.5 transition"
+                                className="px-2.5 py-1 rounded-full text-[10px] font-black text-white shadow-sm inline-flex items-center gap-0.5 hover:scale-[1.02] transition"
+                                style={{ background: 'linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%)' }}
                             >
                                 Units <LuChevronRight size={10} />
                             </Link>
@@ -1752,25 +1769,32 @@ export default function DashboardPage() {
             {/* CHART.JS DEEP VISUAL ANALYTICS HUB */}
             {(activeTab === 'overview' || activeTab === 'finance') && (
                 <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden">
+                    <div className="h-1 w-full" style={{ background: 'linear-gradient(90deg, #3b82f6, #8b5cf6, #10b981)' }} />
                     <div
-                        className="flex items-center justify-between px-5 py-4 text-white flex-wrap gap-3"
-                        style={{ background: 'linear-gradient(115deg, #071b45 0%, #1d4ed8 60%, #059669 100%)' }}
+                        className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 flex-wrap gap-3"
+                        style={{ background: 'linear-gradient(135deg, #ffffff 0%, #eff6ff 52%, #faf5ff 100%)' }}
                     >
                         <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 text-emerald-300 flex items-center justify-center shrink-0">
+                            <div
+                                className="w-10 h-10 rounded-2xl text-white flex items-center justify-center shrink-0"
+                                style={{
+                                    background: 'radial-gradient(circle at 32% 28%, #a5b4fc 0%, #6366f1 52%, #4338ca 100%)',
+                                    boxShadow: '0 8px 18px -4px rgba(79,70,229,0.48), inset 0 2px 3px rgba(255,255,255,0.7)',
+                                }}
+                            >
                                 <LuChartLine size={19} />
                             </div>
                             <div>
-                                <h2 className="text-sm font-black tracking-tight text-white">
+                                <h2 className="text-sm font-black tracking-tight text-slate-900">
                                     12-Month Visual Analytical Trajectory
                                 </h2>
-                                <p className="text-[11px] text-blue-100/90 font-medium">
+                                <p className="text-[11px] text-slate-500 font-medium">
                                     Historical invoicing vs collections, payment channels, and 5-pillar portfolio radar
                                 </p>
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-1 bg-white/15 backdrop-blur-md p-1 rounded-2xl border border-white/20 flex-wrap">
+                        <div className="flex items-center gap-1 bg-white p-1 rounded-2xl border border-slate-200 shadow-sm flex-wrap">
                             {[
                                 { key: 'revenue', label: 'Invoiced vs Collected' },
                                 { key: 'cashmpesa', label: 'Cash vs KCB STK' },
@@ -1783,8 +1807,8 @@ export default function DashboardPage() {
                                     onClick={() => setChartTab(tab.key as any)}
                                     className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-all ${
                                         chartTab === tab.key
-                                            ? 'bg-white text-[#071b45] shadow-md'
-                                            : 'text-white/85 hover:text-white hover:bg-white/10'
+                                            ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm'
+                                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                                     }`}
                                 >
                                     {tab.label}
@@ -1905,17 +1929,24 @@ export default function DashboardPage() {
             {/* PROPERTY PORTFOLIO MATRIX (10 / PAGE PAGINATED) */}
             {(activeTab === 'overview' || activeTab === 'finance') && (
                 <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden">
+                    <div className="h-1 w-full" style={{ background: 'linear-gradient(90deg, #10b981, #0ea5e9, #3b82f6)' }} />
                     <div
-                        className="flex items-center justify-between px-5 py-4 text-white flex-wrap gap-2"
-                        style={{ background: 'linear-gradient(115deg, #071b45 0%, #0f172a 55%, #059669 100%)' }}
+                        className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 flex-wrap gap-2"
+                        style={{ background: 'linear-gradient(135deg, #ffffff 0%, #ecfdf5 55%, #eff6ff 100%)' }}
                     >
                         <div className="flex items-center gap-3">
-                            <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center">
+                            <div
+                                className="w-10 h-10 rounded-2xl text-white flex items-center justify-center shrink-0"
+                                style={{
+                                    background: 'radial-gradient(circle at 32% 28%, #86efac 0%, #10b981 50%, #059669 100%)',
+                                    boxShadow: '0 8px 18px -4px rgba(16,185,129,0.48), inset 0 2px 3px rgba(255,255,255,0.7)',
+                                }}
+                            >
                                 <LuMapPin size={17} />
                             </div>
                             <div>
-                                <h3 className="text-sm font-black text-white">Property Portfolio Performance Matrix</h3>
-                                <p className="text-[11px] text-blue-100/90 font-medium">
+                                <h3 className="text-sm font-black text-slate-900">Property Portfolio Performance Matrix</h3>
+                                <p className="text-[11px] text-slate-500 font-medium">
                                     Live occupancy, current-month rent expectations, realized collections &amp; arrears ({estateSummaries.length} estates)
                                 </p>
                             </div>
@@ -1923,7 +1954,8 @@ export default function DashboardPage() {
                         <button
                             type="button"
                             onClick={() => router.push('/dashboard/locations')}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-black bg-white/15 hover:bg-white/25 text-white border border-white/25 transition"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-black text-white shadow-sm hover:scale-[1.02] transition"
+                            style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)' }}
                         >
                             <span>Configure Estates</span>
                             <LuChevronRight size={13} />
@@ -2015,22 +2047,29 @@ export default function DashboardPage() {
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
                     {/* Live Inflow Stream */}
                     <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col">
+                        <div className="h-1 w-full" style={{ background: 'linear-gradient(90deg, #10b981, #06b6d4, #2563eb)' }} />
                         <div
-                            className="flex items-center justify-between px-5 py-3.5 text-white"
-                            style={{ background: 'linear-gradient(115deg, #065f46 0%, #0f172a 65%, #1d4ed8 100%)' }}
+                            className="flex items-center justify-between px-4 py-3 border-b border-slate-100"
+                            style={{ background: 'linear-gradient(135deg, #ffffff 0%, #ecfdf5 55%, #eff6ff 100%)' }}
                         >
                             <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center">
+                                <div
+                                    className="w-8 h-8 rounded-xl text-white flex items-center justify-center shrink-0"
+                                    style={{
+                                        background: 'radial-gradient(circle at 32% 28%, #86efac 0%, #10b981 52%, #059669 100%)',
+                                        boxShadow: '0 6px 14px -3px rgba(16,185,129,0.48), inset 0 1.5px 2px rgba(255,255,255,0.7)',
+                                    }}
+                                >
                                     <LuActivity size={15} />
                                 </div>
                                 <div>
                                     <div className="flex items-center gap-2">
-                                        <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                                        <h3 className="text-xs font-black uppercase tracking-wider text-slate-900">
                                             Live Inflow Activity Stream
                                         </h3>
-                                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                                     </div>
-                                    <p className="text-[10px] text-blue-100/80 font-medium">
+                                    <p className="text-[10px] text-slate-500 font-medium">
                                         {recentPayments.length} verified receipts · Page {streamPage}/{streamTotalPages}
                                     </p>
                                 </div>
@@ -2038,9 +2077,10 @@ export default function DashboardPage() {
                             <button
                                 type="button"
                                 onClick={() => router.push('/dashboard/payments')}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-black bg-white/15 hover:bg-white/25 text-white border border-white/20 transition"
+                                className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-[10px] font-black text-white shadow-sm hover:scale-[1.02] transition"
+                                style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)' }}
                             >
-                                <span>View All</span> <LuArrowRight size={11} />
+                                <span>View All</span> <LuArrowRight size={10} />
                             </button>
                         </div>
 
@@ -2123,24 +2163,31 @@ export default function DashboardPage() {
 
                     {/* High-Exposure Debt Watchlist */}
                     <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col">
+                        <div className="h-1 w-full" style={{ background: 'linear-gradient(90deg, #e11d48, #f97316, #f59e0b)' }} />
                         <div
-                            className="flex items-center justify-between px-5 py-3.5 text-white"
-                            style={{ background: 'linear-gradient(115deg, #9f1239 0%, #0f172a 65%, #1d4ed8 100%)' }}
+                            className="flex items-center justify-between px-4 py-3 border-b border-rose-100"
+                            style={{ background: 'linear-gradient(135deg, #ffffff 0%, #fff1f2 55%, #fff7ed 100%)' }}
                         >
                             <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-8 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-300 flex items-center justify-center">
+                                <div
+                                    className="w-8 h-8 rounded-xl text-white flex items-center justify-center shrink-0"
+                                    style={{
+                                        background: 'radial-gradient(circle at 32% 28%, #fda4af 0%, #f43f5e 52%, #e11d48 100%)',
+                                        boxShadow: '0 6px 14px -3px rgba(225,29,72,0.48), inset 0 1.5px 2px rgba(255,255,255,0.7)',
+                                    }}
+                                >
                                     <LuTriangleAlert size={15} />
                                 </div>
                                 <div>
                                     <div className="flex items-center gap-2">
-                                        <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                                        <h3 className="text-xs font-black uppercase tracking-wider text-slate-900">
                                             High-Exposure Debt Watchlist
                                         </h3>
-                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500/25 border border-rose-300/40 text-rose-100">
+                                        <span className="px-2 py-0.5 rounded-full text-[9.5px] font-black bg-rose-100 border border-rose-200 text-rose-700">
                                             {filteredOverdue.length} Debtors
                                         </span>
                                     </div>
-                                    <p className="text-[10px] text-blue-100/80 font-medium">
+                                    <p className="text-[10px] text-slate-500 font-medium">
                                         Sorted highest exposure first · Page {overduePage}/{overdueTotalPages}
                                     </p>
                                 </div>
@@ -2228,17 +2275,24 @@ export default function DashboardPage() {
             {(activeTab === 'overview' || activeTab === 'arrears') && (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
                     <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col">
+                        <div className="h-1 w-full" style={{ background: 'linear-gradient(90deg, #e11d48, #f97316, #2563eb)' }} />
                         <div
-                            className="flex items-center justify-between px-4 py-3.5 text-white"
-                            style={{ background: 'linear-gradient(115deg, #be123c 0%, #0f172a 70%, #1d4ed8 100%)' }}
+                            className="flex items-center justify-between px-4 py-3 border-b border-rose-100"
+                            style={{ background: 'linear-gradient(135deg, #ffffff 0%, #fff1f2 55%, #eff6ff 100%)' }}
                         >
                             <div className="flex items-center gap-2">
-                                <span className="w-7 h-7 rounded-lg bg-rose-500/25 border border-rose-300/30 text-rose-200 flex items-center justify-center">
-                                    <LuChartPie size={14} />
+                                <span
+                                    className="w-7 h-7 rounded-xl text-white flex items-center justify-center shrink-0"
+                                    style={{
+                                        background: 'radial-gradient(circle at 32% 28%, #fda4af 0%, #f43f5e 52%, #e11d48 100%)',
+                                        boxShadow: '0 6px 14px -3px rgba(225,29,72,0.45), inset 0 1.5px 2px rgba(255,255,255,0.7)',
+                                    }}
+                                >
+                                    <LuChartPie size={13} />
                                 </span>
-                                <span className="text-xs font-black uppercase tracking-wider">Arrears Brackets</span>
+                                <span className="text-xs font-black uppercase tracking-wider text-slate-900">Arrears Brackets</span>
                             </div>
-                            <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-white">
+                            <span className="text-[9.5px] font-black px-2.5 py-0.5 rounded-full bg-rose-100 border border-rose-200 text-rose-700">
                                 {filteredOverdue.length} Debtors
                             </span>
                         </div>
@@ -2273,25 +2327,32 @@ export default function DashboardPage() {
                     </div>
 
                     <div className="lg:col-span-2 bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden flex flex-col">
+                        <div className="h-1 w-full" style={{ background: 'linear-gradient(90deg, #f59e0b, #3b82f6, #10b981)' }} />
                         <div
-                            className="flex items-center justify-between px-5 py-3.5 text-white flex-wrap gap-2"
-                            style={{ background: 'linear-gradient(115deg, #071b45 0%, #1d4ed8 55%, #059669 100%)' }}
+                            className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 flex-wrap gap-2"
+                            style={{ background: 'linear-gradient(135deg, #ffffff 0%, #fffbeb 48%, #eff6ff 100%)' }}
                         >
                             <div className="flex items-center gap-2.5">
-                                <span className="w-8 h-8 rounded-xl bg-amber-400/20 border border-amber-300/40 text-amber-300 flex items-center justify-center">
+                                <span
+                                    className="w-9 h-9 rounded-2xl text-white flex items-center justify-center shrink-0"
+                                    style={{
+                                        background: 'radial-gradient(circle at 32% 28%, #fde047 0%, #f59e0b 50%, #d97706 100%)',
+                                        boxShadow: '0 6px 16px -4px rgba(245,158,11,0.48), inset 0 2px 3px rgba(255,255,255,0.7)',
+                                    }}
+                                >
                                     <LuZap size={15} />
                                 </span>
                                 <div>
-                                    <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-900">
                                         Instant Balance Verification Terminal
                                     </h3>
-                                    <p className="text-[10px] text-blue-100/80 font-medium">
+                                    <p className="text-[10px] text-slate-500 font-medium">
                                         {miniResults.length} matching tenant folio{miniResults.length === 1 ? '' : 's'} · 10 per page
                                     </p>
                                 </div>
                             </div>
 
-                            <div className="flex items-center gap-1 bg-white/15 p-1 rounded-full border border-white/20">
+                            <div className="flex items-center gap-1 bg-white p-1 rounded-full border border-slate-200 shadow-sm">
                                 {[
                                     { key: 'all', label: 'All Active' },
                                     { key: 'debt', label: 'Due Balance' },
@@ -2303,8 +2364,8 @@ export default function DashboardPage() {
                                         onClick={() => setMiniFilter(f.key as 'all' | 'debt' | 'paid')}
                                         className={`px-3 py-1 rounded-full text-[10.5px] font-black transition ${
                                             miniFilter === f.key
-                                                ? 'bg-white text-[#071b45] shadow-sm'
-                                                : 'text-white/85 hover:bg-white/10'
+                                                ? 'bg-gradient-to-r from-blue-600 to-cyan-500 text-white shadow-sm'
+                                                : 'text-slate-600 hover:bg-slate-100'
                                         }`}
                                     >
                                         {f.label}
@@ -2396,25 +2457,32 @@ export default function DashboardPage() {
             {/* MASTER BILLING LEDGER (10 / PAGE PAGINATED) */}
             {(activeTab === 'overview' || activeTab === 'billing') && (
                 <div className="bg-white/95 backdrop-blur-xl rounded-[24px] border border-white shadow-[0_8px_32px_rgba(15,40,90,0.08)] overflow-hidden">
+                    <div className="h-1 w-full" style={{ background: 'linear-gradient(90deg, #2563eb, #06b6d4, #10b981)' }} />
                     <div
-                        className="flex items-center justify-between px-5 py-4 text-white flex-wrap gap-3"
-                        style={{ background: 'linear-gradient(115deg, #071b45 0%, #1d4ed8 58%, #059669 100%)' }}
+                        className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 flex-wrap gap-3"
+                        style={{ background: 'linear-gradient(135deg, #ffffff 0%, #eff6ff 55%, #ecfdf5 100%)' }}
                     >
                         <div className="flex items-center gap-3">
-                            <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/25 text-blue-200 flex items-center justify-center">
+                            <div
+                                className="w-10 h-10 rounded-2xl text-white flex items-center justify-center shrink-0"
+                                style={{
+                                    background: 'radial-gradient(circle at 32% 28%, #93c5fd 0%, #2563eb 52%, #1d4ed8 100%)',
+                                    boxShadow: '0 8px 18px -4px rgba(37,99,235,0.48), inset 0 2px 3px rgba(255,255,255,0.7)',
+                                }}
+                            >
                                 <LuCalendar size={17} />
                             </div>
                             <div>
-                                <h2 className="text-sm font-black text-white">
+                                <h2 className="text-sm font-black text-slate-900">
                                     {now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })} — Master Billing Ledger
                                 </h2>
-                                <p className="text-[11px] text-blue-100/85 font-medium">
+                                <p className="text-[11px] text-slate-500 font-medium">
                                     {filteredGridItems.length} billing folios in scope · 10 rows per page
                                 </p>
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-1 bg-white/15 backdrop-blur-md p-1 rounded-2xl border border-white/20">
+                        <div className="flex items-center gap-1 bg-white p-1 rounded-2xl border border-slate-200 shadow-sm">
                             {[
                                 {
                                     key: 'all',
@@ -2433,11 +2501,11 @@ export default function DashboardPage() {
                                     className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all ${
                                         gridTab === tab.key
                                             ? tab.key === 'paid'
-                                                ? 'bg-emerald-500 text-white shadow-sm'
+                                                ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-sm'
                                                 : tab.key === 'unpaid'
-                                                  ? 'bg-rose-500 text-white shadow-sm'
-                                                  : 'bg-white text-[#071b45] shadow-sm'
-                                            : 'text-white/85 hover:text-white hover:bg-white/10'
+                                                  ? 'bg-gradient-to-r from-rose-500 to-orange-500 text-white shadow-sm'
+                                                  : 'bg-gradient-to-r from-blue-600 to-cyan-500 text-white shadow-sm'
+                                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                                     }`}
                                 >
                                     {tab.label}

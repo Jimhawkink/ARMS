@@ -36,9 +36,85 @@ export interface KcbSummary {
 
 const PAGE_SIZE = 10;
 
+/** Bright Crystal Pearl-Aurora palettes matching /dashboard/penalties KPI cards. */
+const PEARL_THEMES = [
+    {
+        cardBg: 'linear-gradient(180deg, #ffffff 0%, #ffffff 48%, #ecfdf5 100%)',
+        border: '#6ee7b7',
+        shadow: '0 10px 28px -6px rgba(16,185,129,0.22), inset 0 1px 0 rgba(255,255,255,0.95)',
+        topBar: 'linear-gradient(90deg, #059669 0%, #10b981 55%, #06b6d4 100%)',
+        orbBg: 'radial-gradient(circle at 32% 28%, #86efac 0%, #22c55e 42%, #059669 82%, #064e3b 100%)',
+        orbShadow: '0 8px 18px -4px rgba(16,185,129,0.52), inset 0 2px 3px rgba(255,255,255,0.75)',
+        sharePill: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
+        ctaBtn: 'linear-gradient(135deg, #059669 0%, #10b981 60%, #0d9488 100%)',
+        trackBg: '#d1fae5',
+        fillBar: 'linear-gradient(90deg, #059669 0%, #10b981 55%, #06b6d4 100%)',
+        chipCls: 'bg-white text-emerald-800 border-emerald-200',
+        accCls: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200',
+        txnCls: 'bg-emerald-100/90 text-emerald-800 border-emerald-200',
+        overflowCls: 'bg-emerald-600 text-white border-emerald-600',
+        amountCls: 'text-emerald-700',
+        waveStroke: '#10b981',
+    },
+    {
+        cardBg: 'linear-gradient(180deg, #ffffff 0%, #ffffff 48%, #eff6ff 100%)',
+        border: '#93c5fd',
+        shadow: '0 10px 28px -6px rgba(37,99,235,0.22), inset 0 1px 0 rgba(255,255,255,0.95)',
+        topBar: 'linear-gradient(90deg, #2563eb 0%, #0ea5e9 55%, #06b6d4 100%)',
+        orbBg: 'radial-gradient(circle at 32% 28%, #93c5fd 0%, #3b82f6 42%, #1d4ed8 82%, #1e40af 100%)',
+        orbShadow: '0 8px 18px -4px rgba(37,99,235,0.52), inset 0 2px 3px rgba(255,255,255,0.75)',
+        sharePill: 'linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%)',
+        ctaBtn: 'linear-gradient(135deg, #2563eb 0%, #0ea5e9 60%, #06b6d4 100%)',
+        trackBg: '#dbeafe',
+        fillBar: 'linear-gradient(90deg, #2563eb 0%, #0ea5e9 55%, #06b6d4 100%)',
+        chipCls: 'bg-white text-blue-800 border-blue-200',
+        accCls: 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200',
+        txnCls: 'bg-blue-100/90 text-blue-800 border-blue-200',
+        overflowCls: 'bg-blue-600 text-white border-blue-600',
+        amountCls: 'text-blue-700',
+        waveStroke: '#3b82f6',
+    },
+    {
+        cardBg: 'linear-gradient(180deg, #ffffff 0%, #ffffff 48%, #faf5ff 100%)',
+        border: '#d8b4fe',
+        shadow: '0 10px 28px -6px rgba(124,58,237,0.22), inset 0 1px 0 rgba(255,255,255,0.95)',
+        topBar: 'linear-gradient(90deg, #7c3aed 0%, #a855f7 55%, #ec4899 100%)',
+        orbBg: 'radial-gradient(circle at 32% 28%, #d8b4fe 0%, #a855f7 42%, #7c3aed 82%, #581c87 100%)',
+        orbShadow: '0 8px 18px -4px rgba(124,58,237,0.52), inset 0 2px 3px rgba(255,255,255,0.75)',
+        sharePill: 'linear-gradient(135deg, #7c3aed 0%, #a855f7 100%)',
+        ctaBtn: 'linear-gradient(135deg, #7c3aed 0%, #a855f7 60%, #d946ef 100%)',
+        trackBg: '#f3e8ff',
+        fillBar: 'linear-gradient(90deg, #7c3aed 0%, #a855f7 55%, #ec4899 100%)',
+        chipCls: 'bg-white text-purple-800 border-purple-200',
+        accCls: 'bg-purple-50 hover:bg-purple-100 text-purple-800 border-purple-200',
+        txnCls: 'bg-purple-100/90 text-purple-800 border-purple-200',
+        overflowCls: 'bg-purple-600 text-white border-purple-600',
+        amountCls: 'text-purple-700',
+        waveStroke: '#8b5cf6',
+    },
+    {
+        cardBg: 'linear-gradient(180deg, #ffffff 0%, #ffffff 48%, #fffbeb 100%)',
+        border: '#fcd34d',
+        shadow: '0 10px 28px -6px rgba(217,119,6,0.22), inset 0 1px 0 rgba(255,255,255,0.95)',
+        topBar: 'linear-gradient(90deg, #f59e0b 0%, #f97316 55%, #ef4444 100%)',
+        orbBg: 'radial-gradient(circle at 32% 28%, #fde047 0%, #f59e0b 42%, #d97706 82%, #78350f 100%)',
+        orbShadow: '0 8px 18px -4px rgba(245,158,11,0.52), inset 0 2px 3px rgba(255,255,255,0.75)',
+        sharePill: 'linear-gradient(135deg, #f59e0b 0%, #f97316 100%)',
+        ctaBtn: 'linear-gradient(135deg, #ea580c 0%, #f59e0b 100%)',
+        trackBg: '#fef3c7',
+        fillBar: 'linear-gradient(90deg, #f59e0b 0%, #f97316 55%, #ef4444 100%)',
+        chipCls: 'bg-white text-amber-800 border-amber-200',
+        accCls: 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200',
+        txnCls: 'bg-amber-100/90 text-amber-800 border-amber-200',
+        overflowCls: 'bg-amber-600 text-white border-amber-600',
+        amountCls: 'text-amber-700',
+        waveStroke: '#f59e0b',
+    },
+];
+
 /**
- * Executive KCB Buni Till Performance Hub styled with bank-grade glassmorphic Till cards,
- * AuroraSelect searchable unit/tenant filters, share allocation meters, and clean non-overlapping estate chips.
+ * Bright Pearl-Aurora KCB Buni Till Performance Hub styled to match /dashboard/penalties cards,
+ * with glowing 3D metallic orbs, bright gradient pills, searchable AuroraSelect controls, and wrapped estate badges.
  */
 export function KcbTillsDashPanel({
     allTenants,
@@ -99,105 +175,68 @@ export function KcbTillsDashPanel({
         }
         opts.sort((a, b) => a.label.localeCompare(b.label));
         return [
-            { value: '', label: `All Units (${opts.length})`, badge: `${opts.length}`, badgeTone: 'purple' },
+            { value: '', label: `All Units (${opts.length})`, subtitle: 'Show every room across estates' },
             ...opts,
         ];
     }, [allTenants]);
 
     const tenantSelectOptions = useMemo<AuroraSelectOption[]>(() => {
-        const opts: AuroraSelectOption[] = allTenants
-            .filter((t) => t.tenant_name)
+        const list = allTenants
+            .filter((t) => t.status === 'Active' || t.tenant_name)
+            .slice()
+            .sort((a, b) => (a.tenant_name || '').localeCompare(b.tenant_name || ''))
             .map((t) => ({
                 value: String(t.tenant_id),
-                label: t.tenant_name,
-                subtitle: `${t.arms_units?.unit_name || 'Room'} · ${t.phone || ''}`,
-            }))
-            .sort((a, b) => a.label.localeCompare(b.label));
+                label: t.tenant_name || `Tenant #${t.tenant_id}`,
+                subtitle: `${t.arms_units?.unit_name || 'No Unit'} · ${t.arms_locations?.location_name || 'Estate'}`,
+            }));
         return [
-            { value: '', label: `All Tenants (${opts.length})`, badge: `${opts.length}`, badgeTone: 'amber' },
-            ...opts,
+            { value: '', label: `All Tenants (${list.length})`, subtitle: 'Aggregate across all payers' },
+            ...list,
         ];
     }, [allTenants]);
 
     const fetchTotals = useCallback(async () => {
         setLoading(true);
         try {
-            const cfgRes = await fetch('/api/kcb/location-config');
-            const cfgData: any[] = cfgRes.ok ? await cfgRes.json() : [];
-
-            const tillLocMap: Record<string, Set<string>> = {};
-            for (const loc of cfgData) {
-                const acc = loc.account_number?.trim();
-                if (!acc) continue;
-                if (!tillLocMap[acc]) tillLocMap[acc] = new Set();
-                tillLocMap[acc].add(loc.location_name);
+            const p = new URLSearchParams();
+            if (dateFrom) p.set('dateFrom', dateFrom);
+            if (dateTo) p.set('dateTo', dateTo);
+            if (filterUnit) p.set('unitId', filterUnit);
+            if (filterTenant) p.set('tenantId', filterTenant);
+            const res = await fetch(`/api/kcb/location-config?${p}`);
+            const data = await res.json();
+            if (res.ok && data.summary) {
+                setTills(data.summary);
+                const totalAmount = data.summary.reduce((s: number, t: TillInfo) => s + (t.totalAmount || 0), 0);
+                const txnCount = data.summary.reduce((s: number, t: TillInfo) => s + (t.txnCount || 0), 0);
+                onSummary?.({ totalAmount, txnCount, tillCount: data.summary.length });
             }
-
-            let query = supabase
-                .from('arms_kcb_stk_requests')
-                .select('invoice_number, amount_paid, tenant_id, created_at')
-                .eq('status', 'Completed');
-
-            if (dateFrom) query = (query as any).gte('created_at', `${dateFrom}T00:00:00`);
-            if (dateTo) query = (query as any).lte('created_at', `${dateTo}T23:59:59`);
-            if (filterTenant) {
-                query = (query as any).eq('tenant_id', Number(filterTenant));
-            } else if (filterUnit) {
-                const unitTenantIds = allTenants.filter((t) => t.unit_id === Number(filterUnit)).map((t) => t.tenant_id);
-                if (unitTenantIds.length > 0) query = (query as any).in('tenant_id', unitTenantIds);
-            }
-
-            const { data: rows } = await query;
-
-            const totals: Record<string, { amount: number; count: number }> = {};
-            for (const r of rows || []) {
-                const inv = r.invoice_number || '';
-                const acc = inv.split('-')[0];
-                if (!acc) continue;
-                if (!totals[acc]) totals[acc] = { amount: 0, count: 0 };
-                totals[acc].amount += Number(r.amount_paid) || 0;
-                totals[acc].count += 1;
-            }
-
-            const allAccounts = new Set([...Object.keys(tillLocMap), ...Object.keys(totals)]);
-            const result: TillInfo[] = Array.from(allAccounts)
-                .filter((acc) => tillLocMap[acc] && tillLocMap[acc].size > 0)
-                .map((acc) => ({
-                    accountNumber: acc,
-                    locations: Array.from(tillLocMap[acc] || []).sort(),
-                    totalAmount: totals[acc]?.amount || 0,
-                    txnCount: totals[acc]?.count || 0,
-                }))
-                .sort((a, b) => a.accountNumber.localeCompare(b.accountNumber));
-
-            setTills(result);
-            if (onSummary) {
-                onSummary({
-                    totalAmount: result.reduce((s, r) => s + r.totalAmount, 0),
-                    txnCount: result.reduce((s, r) => s + r.txnCount, 0),
-                    tillCount: result.length,
-                });
-            }
-        } catch (e) {
-            console.error('KCB panel error:', e);
-        } finally {
-            setLoading(false);
+        } catch {
+            // Silently ignore network blips
         }
-    }, [dateFrom, dateTo, filterUnit, filterTenant, allTenants, onSummary]);
+        setLoading(false);
+    }, [dateFrom, dateTo, filterUnit, filterTenant, onSummary]);
 
     useEffect(() => {
         fetchTotals();
     }, [fetchTotals]);
 
-    // Realtime KCB STK sync
     useEffect(() => {
-        const ch = supabase
-            .channel('kcb-tills-panel-realtime')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'arms_kcb_stk_requests' }, () => {
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const scheduleRefresh = () => {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => {
                 fetchTotals();
-            })
+            }, 600);
+        };
+        const ch = supabase
+            .channel('kcb_tills_panel_realtime')
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'arms_kcb_stk_requests' }, scheduleRefresh)
             .subscribe();
+
         return () => {
+            if (timer) clearTimeout(timer);
             supabase.removeChannel(ch);
         };
     }, [fetchTotals]);
@@ -215,33 +254,6 @@ export function KcbTillsDashPanel({
     const safePage = Math.min(page, totalPages);
     const paginatedTills = tills.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-    const THEMES = [
-        {
-            bg: 'linear-gradient(135deg, #064e3b 0%, #047857 42%, #059669 78%, #10b981 100%)',
-            shadow: 'rgba(5,150,105,0.4)',
-            accentBar: 'linear-gradient(90deg, #a7f3d0 0%, #34d399 100%)',
-            orbBg: 'radial-gradient(circle at 30% 30%, #a7f3d0 0%, #10b981 55%, #065f46 100%)',
-        },
-        {
-            bg: 'linear-gradient(135deg, #1e1b4b 0%, #1d4ed8 48%, #2563eb 82%, #0ea5e9 100%)',
-            shadow: 'rgba(37,99,235,0.4)',
-            accentBar: 'linear-gradient(90deg, #bae6fd 0%, #60a5fa 100%)',
-            orbBg: 'radial-gradient(circle at 30% 30%, #bae6fd 0%, #3b82f6 55%, #1e3a8a 100%)',
-        },
-        {
-            bg: 'linear-gradient(135deg, #3b0764 0%, #6d28d9 48%, #7c3aed 82%, #8b5cf6 100%)',
-            shadow: 'rgba(124,58,237,0.4)',
-            accentBar: 'linear-gradient(90deg, #e9d5ff 0%, #c084fc 100%)',
-            orbBg: 'radial-gradient(circle at 30% 30%, #e9d5ff 0%, #8b5cf6 55%, #4c1d95 100%)',
-        },
-        {
-            bg: 'linear-gradient(135deg, #78350f 0%, #b45309 48%, #d97706 82%, #f59e0b 100%)',
-            shadow: 'rgba(217,119,6,0.4)',
-            accentBar: 'linear-gradient(90deg, #fde68a 0%, #fbbf24 100%)',
-            orbBg: 'radial-gradient(circle at 30% 30%, #fef08a 0%, #f59e0b 55%, #78350f 100%)',
-        },
-    ];
-
     const copyAcc = (e: React.MouseEvent, acc: string) => {
         e.stopPropagation();
         navigator.clipboard?.writeText(acc);
@@ -249,35 +261,47 @@ export function KcbTillsDashPanel({
     };
 
     return (
-        <div className="bg-white/95 backdrop-blur-xl border border-white rounded-[24px] shadow-[0_10px_36px_rgba(15,40,90,0.09)] overflow-hidden">
-            {/* Aurora Royal-Navy Till Header */}
+        <div className="bg-white border border-white rounded-[24px] shadow-[0_10px_36px_rgba(15,40,90,0.08)] overflow-hidden">
+            {/* Top 3px Bright Emerald-Cyan-Blue Rainbow Hairline */}
             <div
-                className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-white/10"
-                style={{ background: 'linear-gradient(125deg, #041d29 0%, #071b45 48%, #047857 100%)' }}
+                className="h-1 w-full"
+                style={{ background: 'linear-gradient(90deg, #10b981 0%, #06b6d4 45%, #3b82f6 80%, #8b5cf6 100%)' }}
+            />
+
+            {/* Bright Snow-White Pearl Header (Compact Executive Proportions) */}
+            <div
+                className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 border-b border-slate-100"
+                style={{ background: 'linear-gradient(135deg, #ffffff 0%, #f0fdf4 52%, #eff6ff 100%)' }}
             >
-                <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center text-emerald-300 shadow-inner">
-                        <LuCreditCard size={19} />
+                <div className="flex items-center gap-2.5">
+                    <div
+                        className="w-8 h-8 rounded-xl flex items-center justify-center text-white shrink-0"
+                        style={{
+                            background: 'radial-gradient(circle at 32% 28%, #86efac 0%, #10b981 45%, #047857 100%)',
+                            boxShadow: '0 6px 14px -3px rgba(16,185,129,0.5), inset 0 1.5px 2px rgba(255,255,255,0.7)',
+                        }}
+                    >
+                        <LuCreditCard size={15} />
                     </div>
                     <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                            <p className="text-white font-black text-xs sm:text-sm tracking-tight">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                            <h2 className="text-slate-900 font-black text-xs tracking-tight">
                                 KCB BUNI TILL PERFORMANCE
-                            </p>
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/35 text-[9.5px] font-black text-emerald-200 uppercase">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" />
-                                {tills.length} Active Tills
+                            </h2>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 border border-emerald-200 text-[9px] font-black text-emerald-700 uppercase">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                {tills.length} Active
                             </span>
                         </div>
-                        <p className="text-emerald-100/90 text-[10.5px] font-medium mt-0.5">
-                            Combined KCB Flow: <b className="text-white">{fmtKES(combinedTotal)}</b> ({combinedTxns}{' '}
-                            settled receipts) · Live Gateway Telemetry
+                        <p className="text-slate-500 text-[10px] font-medium">
+                            Combined Flow: <b className="text-emerald-700">{fmtKES(combinedTotal)}</b> ({combinedTxns}{' '}
+                            receipts)
                         </p>
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-wrap">
-                    <div className="bg-white/10 p-1 rounded-full border border-white/15 flex items-center gap-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                    <div className="bg-white p-0.5 rounded-full border border-slate-200 shadow-sm flex items-center gap-0.5">
                         {(
                             [
                                 { k: 'all', l: 'All Time' },
@@ -290,11 +314,16 @@ export function KcbTillsDashPanel({
                                 key={p.k}
                                 type="button"
                                 onClick={() => applyPreset(p.k)}
-                                className={`px-2.5 py-1 rounded-full text-[10px] font-black transition ${
+                                className={`px-2 py-0.5 rounded-full text-[9.5px] font-black transition ${
                                     datePreset === p.k
-                                        ? 'bg-emerald-400 text-slate-950 shadow-sm'
-                                        : 'text-slate-200 hover:bg-white/10'
+                                        ? 'text-white shadow-sm'
+                                        : 'text-slate-600 hover:bg-slate-100'
                                 }`}
+                                style={
+                                    datePreset === p.k
+                                        ? { background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)' }
+                                        : undefined
+                                }
                             >
                                 {p.l}
                             </button>
@@ -304,86 +333,79 @@ export function KcbTillsDashPanel({
                     <button
                         type="button"
                         onClick={fetchTotals}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-[10.5px] font-black text-white transition"
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-[10px] font-black text-white shadow-sm hover:scale-[1.02] transition"
+                        style={{ background: 'linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%)' }}
                         title="Refresh till totals"
                     >
-                        <LuRefreshCw size={12} className={loading ? 'animate-spin' : ''} />
-                        <span>{loading ? 'Syncing…' : 'Sync Tills'}</span>
+                        <LuRefreshCw size={11} className={loading ? 'animate-spin' : ''} />
+                        <span>Sync Tills</span>
                     </button>
                 </div>
             </div>
 
-            {/* Glassmorphic Filter Control Bar (AuroraSelect replacing native select) */}
-            <div className="px-4 py-3 border-b border-slate-100 bg-gradient-to-r from-[#f8fbff] to-[#f0f7ff]">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                    <div className="flex items-center gap-2 px-3 py-1.5 bg-white rounded-2xl border border-slate-200/80 shadow-sm focus-within:border-blue-400 transition">
-                        <div className="w-7 h-7 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-                            <LuCalendar size={13} />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                            <span className="block text-[9px] font-black uppercase tracking-wider text-slate-400">
-                                From Date
-                            </span>
-                            <input
-                                type="date"
-                                value={dateFrom}
-                                onChange={(e) => {
-                                    setDateFrom(e.target.value);
-                                    setDatePreset('all');
-                                }}
-                                className="w-full text-xs font-bold text-slate-800 bg-transparent outline-none"
-                            />
-                        </div>
+            {/* Compact Filter Bar (Sleek 1-Line Controls) */}
+            <div className="px-4 py-2 border-b border-slate-100 bg-gradient-to-r from-[#f8fbff] via-white to-[#f0fdf9]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    <div className="flex items-center gap-2 px-2.5 py-1 bg-white rounded-xl border border-blue-200/85 shadow-sm focus-within:border-blue-400 transition">
+                        <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                            <LuCalendar size={12} />
+                        </span>
+                        <input
+                            type="date"
+                            value={dateFrom}
+                            onChange={(e) => {
+                                setDateFrom(e.target.value);
+                                setDatePreset('all');
+                            }}
+                            title="From Date"
+                            className="w-full text-[11.5px] font-bold text-slate-800 bg-transparent outline-none"
+                        />
                     </div>
 
-                    <div className="flex items-center gap-2 px-3 py-1.5 bg-white rounded-2xl border border-slate-200/80 shadow-sm focus-within:border-emerald-400 transition">
-                        <div className="w-7 h-7 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-                            <LuCalendar size={13} />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                            <span className="block text-[9px] font-black uppercase tracking-wider text-slate-400">
-                                To Date
-                            </span>
-                            <input
-                                type="date"
-                                value={dateTo}
-                                onChange={(e) => {
-                                    setDateTo(e.target.value);
-                                    setDatePreset('all');
-                                }}
-                                className="w-full text-xs font-bold text-slate-800 bg-transparent outline-none"
-                            />
-                        </div>
+                    <div className="flex items-center gap-2 px-2.5 py-1 bg-white rounded-xl border border-emerald-200/85 shadow-sm focus-within:border-emerald-400 transition">
+                        <span className="w-6 h-6 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                            <LuCalendar size={12} />
+                        </span>
+                        <input
+                            type="date"
+                            value={dateTo}
+                            onChange={(e) => {
+                                setDateTo(e.target.value);
+                                setDatePreset('all');
+                            }}
+                            title="To Date"
+                            className="w-full text-[11.5px] font-bold text-slate-800 bg-transparent outline-none"
+                        />
                     </div>
 
                     <AuroraSelect
                         value={filterUnit}
-                        onChange={(val) => {
-                            setFilterUnit(val);
-                            setFilterTenant('');
+                        onChange={(v) => {
+                            setFilterUnit(v);
                             setPage(1);
                         }}
                         options={unitSelectOptions}
-                        accentColor="purple"
-                        icon={<LuHouse size={13} />}
-                        iconBgClass="bg-purple-100 text-purple-700"
                         placeholder="All Units"
-                        searchPlaceholder="Filter unit or estate…"
+                        searchPlaceholder="Search unit..."
+                        icon={<LuHouse size={12} />}
+                        iconBgClass="bg-purple-100 text-purple-700"
+                        accentColor="purple"
+                        searchable
                     />
 
                     <AuroraSelect
                         value={filterTenant}
-                        onChange={(val) => {
-                            setFilterTenant(val);
-                            setFilterUnit('');
+                        onChange={(v) => {
+                            setFilterTenant(v);
                             setPage(1);
                         }}
                         options={tenantSelectOptions}
-                        accentColor="indigo"
-                        icon={<LuUsers size={13} />}
-                        iconBgClass="bg-amber-100 text-amber-700"
                         placeholder="All Tenants"
-                        searchPlaceholder="Search tenant name or phone…"
+                        searchPlaceholder="Search tenant..."
+                        icon={<LuUsers size={12} />}
+                        iconBgClass="bg-amber-100 text-amber-700"
+                        accentColor="blue"
+                        searchable
                     />
                 </div>
 
@@ -391,20 +413,23 @@ export function KcbTillsDashPanel({
                     <button
                         type="button"
                         onClick={() => {
-                            applyPreset('all');
+                            setDateFrom('');
+                            setDateTo('');
+                            setDatePreset('all');
                             setFilterUnit('');
                             setFilterTenant('');
+                            setPage(1);
                         }}
-                        className="mt-2.5 inline-flex items-center gap-1 px-3 py-1 rounded-full bg-rose-50 border border-rose-200 text-[10.5px] font-black text-rose-600 hover:bg-rose-100 transition"
+                        className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[9.5px] font-black transition"
                     >
-                        <LuX size={11} /> Clear Filters
+                        <LuX size={10} /> Clear Filters
                     </button>
                 )}
             </div>
 
-            {/* Ultra-Rich Bank-Grade Till Cards Grid (Zero Overlap Estate Badges) */}
+            {/* Compact Crystal Pearl-Aurora Till Cards Grid */}
             <div
-                className={`p-4 grid gap-3.5 ${
+                className={`p-3.5 bg-[#f8fbff]/60 grid gap-3 ${
                     paginatedTills.length === 1
                         ? 'grid-cols-1 max-w-md'
                         : paginatedTills.length >= 3
@@ -413,17 +438,17 @@ export function KcbTillsDashPanel({
                 }`}
             >
                 {tills.length === 0 && !loading && (
-                    <p className="text-slate-400 text-xs text-center py-6 col-span-full">
+                    <p className="text-slate-400 text-xs text-center py-5 col-span-full">
                         No KCB tills configured yet. Go to <strong>Settings → KCB Buni Tills</strong> to configure.
                     </p>
                 )}
                 {paginatedTills.map((till, idx) => {
-                    const g = THEMES[idx % THEMES.length];
+                    const g = PEARL_THEMES[idx % PEARL_THEMES.length];
                     const sharePct =
                         combinedTotal > 0 ? Math.round((till.totalAmount / combinedTotal) * 100) : 0;
                     const avgTicket =
                         till.txnCount > 0 ? Math.round(till.totalAmount / till.txnCount) : 0;
-                    const visibleLocs = till.locations.slice(0, 8);
+                    const visibleLocs = till.locations.slice(0, 7);
                     const overflowCount = Math.max(0, till.locations.length - visibleLocs.length);
 
                     return (
@@ -432,110 +457,130 @@ export function KcbTillsDashPanel({
                             onClick={() =>
                                 router.push(`/dashboard/kcb-transactions?search=${encodeURIComponent(till.accountNumber)}`)
                             }
-                            className="relative overflow-hidden rounded-[22px] p-4 sm:p-5 cursor-pointer hover:-translate-y-0.5 transition-all duration-200 group flex flex-col justify-between gap-3"
+                            className="relative overflow-hidden rounded-[18px] p-3.5 cursor-pointer hover:-translate-y-0.5 transition-all duration-200 group flex flex-col justify-between gap-2"
                             style={{
-                                background: g.bg,
-                                boxShadow: `0 12px 30px -8px ${g.shadow}, inset 0 1px 0 rgba(255,255,255,0.28)`,
+                                background: g.cardBg,
+                                border: `1.5px solid ${g.border}`,
+                                boxShadow: g.shadow,
                             }}
                         >
-                            {/* Ambient Glass Glow & 3D Orb Watermark */}
+                            {/* Top Vivid Gradient Hairline Ribbon */}
                             <div
-                                className="absolute -right-8 -top-8 w-28 h-28 rounded-full opacity-35 blur-[1px] pointer-events-none group-hover:scale-110 transition-transform duration-500"
-                                style={{ background: g.orbBg }}
+                                className="absolute top-0 inset-x-0 h-[3px]"
+                                style={{ background: g.topBar }}
                             />
-                            <div className="absolute -left-6 -bottom-10 w-24 h-24 rounded-full bg-white/10 pointer-events-none" />
 
-                            {/* Top Row: Till Number Badge + Copy + Transactions Pill */}
-                            <div className="relative z-10 flex items-start justify-between gap-2">
-                                <div className="flex items-center gap-2.5 min-w-0">
+                            {/* Subtle Bottom Signature Pearl Wave */}
+                            <svg
+                                viewBox="0 0 220 42"
+                                preserveAspectRatio="none"
+                                className="absolute bottom-0 right-0 w-40 h-8 opacity-20 pointer-events-none"
+                            >
+                                <path
+                                    d="M0,34 Q70,28 135,14 T220,6 L220,42 L0,42 Z"
+                                    fill={g.waveStroke}
+                                />
+                            </svg>
+
+                            {/* Compact Top Row: Glossy 3D Orb + Till Title + Copy + Txns Pill */}
+                            <div className="relative z-10 flex items-center justify-between gap-2 pt-0.5">
+                                <div className="flex items-center gap-2 min-w-0">
                                     <div
-                                        className="w-10 h-10 rounded-2xl flex items-center justify-center text-white shrink-0 border border-white/30"
-                                        style={{
-                                            background: g.orbBg,
-                                            boxShadow: '0 6px 14px rgba(0,0,0,0.25), inset 0 2px 3px rgba(255,255,255,0.55)',
-                                        }}
+                                        className="w-8 h-8 rounded-xl flex items-center justify-center text-white shrink-0 group-hover:scale-105 transition-transform"
+                                        style={{ background: g.orbBg, boxShadow: g.orbShadow }}
                                     >
-                                        <LuCreditCard size={18} />
+                                        <LuCreditCard size={15} />
                                     </div>
                                     <div className="min-w-0">
                                         <div className="flex items-center gap-1.5 flex-wrap">
-                                            <span className="text-white font-black text-xs tracking-wider uppercase">
+                                            <span className="text-slate-900 font-black text-[11px] tracking-wider uppercase">
                                                 KCB Buni Till {(safePage - 1) * PAGE_SIZE + idx + 1}
                                             </span>
-                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/20 border border-white/25 text-[9.5px] font-black text-white">
-                                                <LuSparkles size={9} /> {sharePct}% Share
+                                            <span
+                                                className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full text-[9px] font-black text-white shadow-sm"
+                                                style={{ background: g.sharePill }}
+                                            >
+                                                <LuSparkles size={8} /> {sharePct}%
                                             </span>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => copyAcc(e, till.accountNumber)}
+                                                className={`inline-flex items-center gap-1 px-1.5 py-[1px] rounded-md text-[9.5px] font-mono font-bold border transition ${g.accCls}`}
+                                                title="Copy KCB Till number"
+                                            >
+                                                <span>#{till.accountNumber}</span>
+                                                <FiCopy size={9} />
+                                            </button>
                                         </div>
-                                        <button
-                                            type="button"
-                                            onClick={(e) => copyAcc(e, till.accountNumber)}
-                                            className="mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-black/20 hover:bg-black/35 text-white/95 text-[10.5px] font-mono font-bold border border-white/15 transition"
-                                            title="Click to copy KCB Till account number"
-                                        >
-                                            <span>#{till.accountNumber}</span>
-                                            <FiCopy size={10} />
-                                        </button>
                                     </div>
                                 </div>
 
-                                <div className="text-right shrink-0">
-                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/20 border border-white/25 text-white text-[10.5px] font-black shadow-sm">
-                                        <LuTrendingUp size={11} />
-                                        {till.txnCount} txns
-                                    </span>
-                                </div>
+                                <span
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9.5px] font-black shrink-0 ${g.txnCls}`}
+                                >
+                                    <LuTrendingUp size={10} />
+                                    {till.txnCount} txns
+                                </span>
                             </div>
 
-                            {/* Center Row: Big Bold Inflow Amount + Share Progress Bar */}
+                            {/* Compact Amount Figure + Avg Ticket + Meter Bar */}
                             <div className="relative z-10">
                                 <div className="flex items-baseline justify-between gap-2 flex-wrap">
                                     <p
-                                        className={`text-white font-black text-2xl sm:text-[26px] font-mono tracking-tight leading-none ${
+                                        className={`font-black text-lg sm:text-xl font-mono tracking-tight leading-none ${g.amountCls} ${
                                             loading ? 'opacity-50' : ''
                                         }`}
                                     >
                                         {fmtKES(till.totalAmount)}
                                     </p>
-                                    <span className="text-[10.5px] font-black text-white/85 bg-black/20 px-2.5 py-0.5 rounded-full border border-white/15">
-                                        Avg Ticket: {fmtShort(avgTicket)}
+                                    <span className="text-[9.5px] font-black text-slate-600 bg-white px-2 py-0.5 rounded-full border border-slate-200 shadow-sm">
+                                        Avg: {fmtShort(avgTicket)}
                                     </span>
                                 </div>
 
-                                <div className="mt-2.5">
-                                    <div className="h-1.5 rounded-full bg-black/25 overflow-hidden">
+                                <div className="mt-1.5">
+                                    <div
+                                        className="h-1.5 rounded-full overflow-hidden"
+                                        style={{ backgroundColor: g.trackBg }}
+                                    >
                                         <div
                                             className="h-full rounded-full transition-all duration-500"
                                             style={{
                                                 width: `${Math.max(4, sharePct)}%`,
-                                                background: g.accentBar,
+                                                background: g.fillBar,
                                             }}
                                         />
                                     </div>
                                 </div>
                             </div>
 
-                            {/* Bottom Row: Wrapped Estate Chips (Never Overflows or Collides!) + Clean View CTA */}
-                            <div className="relative z-10 pt-2.5 border-t border-white/20 flex items-end justify-between gap-3">
+                            {/* Bottom Row: Compact Estate Chips + Bright View CTA */}
+                            <div className="relative z-10 pt-2 border-t border-slate-200/75 flex items-center justify-between gap-2">
                                 <div className="flex flex-wrap items-center gap-1 min-w-0 flex-1">
                                     {visibleLocs.map((locName) => (
                                         <span
                                             key={locName}
-                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/15 border border-white/20 text-[9.5px] font-black uppercase tracking-wider text-white"
+                                            className={`inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-md border text-[8.5px] font-black uppercase tracking-wider shadow-sm ${g.chipCls}`}
                                         >
-                                            <LuBuilding2 size={9} className="shrink-0 opacity-85" />
+                                            <LuBuilding2 size={8} className="shrink-0 opacity-80" />
                                             <span>{locName}</span>
                                         </span>
                                     ))}
                                     {overflowCount > 0 && (
-                                        <span className="px-2 py-0.5 rounded-lg bg-black/25 border border-white/20 text-[9.5px] font-black text-white">
-                                            +{overflowCount} more
+                                        <span
+                                            className={`px-1.5 py-[1px] rounded-md border text-[8.5px] font-black shadow-sm ${g.overflowCls}`}
+                                        >
+                                            +{overflowCount}
                                         </span>
                                     )}
                                 </div>
 
-                                <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white text-slate-900 text-[10.5px] font-black shadow-md group-hover:scale-105 transition shrink-0">
+                                <span
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-white text-[9.5px] font-black shadow-sm group-hover:scale-105 transition shrink-0"
+                                    style={{ background: g.ctaBtn }}
+                                >
                                     <span>View</span>
-                                    <LuArrowRight size={11} />
+                                    <LuArrowRight size={10} />
                                 </span>
                             </div>
                         </div>

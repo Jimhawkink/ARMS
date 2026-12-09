@@ -252,10 +252,13 @@ export function UltraCommandLaunchpad({ metrics }: { metrics: CommandLaunchpadMe
             <div className="flex items-center justify-between flex-wrap gap-2 mb-3.5">
                 <div className="flex items-center gap-2.5">
                     <div
-                        className="w-8 h-8 rounded-xl flex items-center justify-center text-white shadow-sm"
-                        style={{ background: 'linear-gradient(135deg, #071b45 0%, #1d4ed8 60%, #059669 100%)' }}
+                        className="w-8 h-8 rounded-xl flex items-center justify-center text-white"
+                        style={{
+                            background: 'radial-gradient(circle at 32% 28%, #93c5fd 0%, #2563eb 50%, #059669 100%)',
+                            boxShadow: '0 6px 14px -3px rgba(37,99,235,0.45), inset 0 1.5px 2px rgba(255,255,255,0.7)',
+                        }}
                     >
-                        <LuSparkles size={15} className="text-emerald-300" />
+                        <LuSparkles size={15} />
                     </div>
                     <div>
                         <div className="flex items-center gap-2">
@@ -288,14 +291,14 @@ export function UltraCommandLaunchpad({ metrics }: { metrics: CommandLaunchpadMe
                 </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
                 {tiles.map((t) => {
                     const Icon = t.icon;
                     return (
                         <Link
                             key={t.href}
                             href={t.href}
-                            className="group relative overflow-hidden flex flex-col justify-between p-3 rounded-[18px] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_24px_rgba(15,40,90,0.12)]"
+                            className="group relative overflow-hidden flex flex-col justify-between p-2.5 rounded-2xl transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_24px_rgba(15,40,90,0.12)]"
                             style={{
                                 background: t.cardTint,
                                 border: `1.5px solid ${t.borderTint}`,
@@ -303,18 +306,18 @@ export function UltraCommandLaunchpad({ metrics }: { metrics: CommandLaunchpadMe
                             }}
                         >
                             {/* Top Hairline Aurora Accent */}
-                            <div className="h-[3px] w-full rounded-full mb-2.5" style={{ background: t.barGrad }} />
+                            <div className="h-[2.5px] w-full rounded-full mb-2" style={{ background: t.barGrad }} />
 
-                            {/* Top Row: 3D Metallic Orb + Live Micro Pill */}
-                            <div className="flex items-center justify-between gap-1.5 mb-2">
+                            {/* Top Row: Compact 3D Metallic Orb + Live Micro Pill */}
+                            <div className="flex items-center justify-between gap-1 mb-1.5">
                                 <div
-                                    className="w-8 h-8 rounded-xl flex items-center justify-center text-white shrink-0 group-hover:scale-105 transition-transform"
+                                    className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0 group-hover:scale-105 transition-transform"
                                     style={{ background: t.orbBg, boxShadow: t.orbShadow }}
                                 >
-                                    <Icon size={15} />
+                                    <Icon size={13} />
                                 </div>
                                 <span
-                                    className={`px-1.5 py-0.5 rounded-full text-[9px] font-black border truncate max-w-[74px] ${t.pillCls}`}
+                                    className={`px-1.5 py-[1px] rounded-full text-[8.5px] font-black border truncate max-w-[70px] ${t.pillCls}`}
                                 >
                                     {t.pill}
                                 </span>
@@ -372,89 +375,121 @@ export function ExecutiveIntelligenceStrip({
         monthlyBilled > 0 ? Math.min(130, Math.round((projectedEndMonth / monthlyBilled) * 100)) : 100;
     const aheadOfTarget = projectedEndMonth >= monthlyBilled;
 
+    const intelCards = [
+        {
+            href: '/dashboard/reports',
+            title: 'EOM Forecast',
+            icon: LuTrendingUp,
+            pill: aheadOfTarget ? 'Ahead of Pace' : `${projectedPct}% Target`,
+            value: fmtKES(projectedEndMonth),
+            valueCls: 'text-slate-900',
+            sub: `Projected vs ${fmtShort(monthlyBilled)} billed`,
+            cardBg: 'linear-gradient(180deg, #ffffff 0%, #ffffff 55%, #eff6ff 100%)',
+            border: '#bfdbfe',
+            topBar: 'linear-gradient(90deg, #2563eb, #06b6d4)',
+            orbBg: 'radial-gradient(circle at 32% 28%, #93c5fd 0%, #3b82f6 48%, #1d4ed8 100%)',
+            orbShadow: '0 6px 14px -3px rgba(37,99,235,0.48), inset 0 1.5px 2px rgba(255,255,255,0.7)',
+            pillCls: aheadOfTarget
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-amber-50 text-amber-800 border-amber-200',
+            waveStroke: '#3b82f6',
+        },
+        {
+            href: '/dashboard/unpaid',
+            title: 'Delinquency Alert',
+            icon: LuShieldAlert,
+            pill: `${criticalTenantsCount} High Risk`,
+            value: fmtKES(criticalDebtSum),
+            valueCls: 'text-rose-700',
+            sub: 'Tenants 2+ months overdue',
+            cardBg: 'linear-gradient(180deg, #ffffff 0%, #ffffff 55%, #fff1f2 100%)',
+            border: '#fecdd3',
+            topBar: 'linear-gradient(90deg, #e11d48, #f97316)',
+            orbBg: 'radial-gradient(circle at 32% 28%, #fda4af 0%, #f43f5e 48%, #e11d48 100%)',
+            orbShadow: '0 6px 14px -3px rgba(225,29,72,0.48), inset 0 1.5px 2px rgba(255,255,255,0.7)',
+            pillCls: 'bg-rose-50 text-rose-700 border-rose-200',
+            waveStroke: '#f43f5e',
+        },
+        {
+            href: '/dashboard/units',
+            title: 'Vacancy Upside',
+            icon: LuHouse,
+            pill: `${vacantUnitsCount} Vacant`,
+            value: `${fmtKES(vacancyOpportunityLoss)}/mo`,
+            valueCls: 'text-amber-800',
+            sub: 'Untapped monthly rent potential',
+            cardBg: 'linear-gradient(180deg, #fffcf5 0%, #fff9ec 50%, #fef3c7 100%)',
+            border: '#fde68a',
+            topBar: 'linear-gradient(90deg, #f59e0b, #ea580c)',
+            orbBg: 'radial-gradient(circle at 32% 28%, #fde047 0%, #f59e0b 48%, #d97706 100%)',
+            orbShadow: '0 6px 14px -3px rgba(245,158,11,0.48), inset 0 1.5px 2px rgba(255,255,255,0.7)',
+            pillCls: 'bg-amber-100/80 text-amber-800 border-amber-200',
+            waveStroke: '#f59e0b',
+        },
+        {
+            href: '/dashboard/analytics',
+            title: 'Treasury Efficiency',
+            icon: LuLandmark,
+            pill: `${mpesaAdoptionRate}% Digital`,
+            value: `${operatingMargin}% Margin`,
+            valueCls: 'text-emerald-700',
+            sub: 'Net yield after expenses',
+            cardBg: 'linear-gradient(180deg, #ffffff 0%, #ffffff 55%, #ecfdf5 100%)',
+            border: '#a7f3d0',
+            topBar: 'linear-gradient(90deg, #059669, #10b981)',
+            orbBg: 'radial-gradient(circle at 32% 28%, #86efac 0%, #10b981 48%, #047857 100%)',
+            orbShadow: '0 6px 14px -3px rgba(16,185,129,0.48), inset 0 1.5px 2px rgba(255,255,255,0.7)',
+            pillCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+            waveStroke: '#10b981',
+        },
+    ];
+
     return (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            {/* 1. Projected Month-End Inflow */}
-            <Link
-                href="/dashboard/reports"
-                className="group bg-white/95 backdrop-blur-xl rounded-[20px] p-4 border border-blue-200/80 shadow-[0_6px_22px_rgba(37,99,235,0.08)] hover:border-blue-400 hover:-translate-y-0.5 transition-all"
-            >
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-blue-700">
-                        <LuTrendingUp size={12} /> EOM Forecast
-                    </span>
-                    <span
-                        className={`px-2 py-0.5 rounded-full text-[9px] font-black border ${
-                            aheadOfTarget
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : 'bg-amber-50 text-amber-800 border-amber-200'
-                        }`}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {intelCards.map((c) => {
+                const Icon = c.icon;
+                return (
+                    <Link
+                        key={c.href}
+                        href={c.href}
+                        className="group relative overflow-hidden rounded-[18px] p-3 hover:-translate-y-0.5 transition-all"
+                        style={{
+                            background: c.cardBg,
+                            border: `1.5px solid ${c.border}`,
+                            boxShadow: '0 6px 20px rgba(15,40,90,0.06), inset 0 1px 0 rgba(255,255,255,0.95)',
+                        }}
                     >
-                        {aheadOfTarget ? 'Ahead of Pace' : `${projectedPct}% Target`}
-                    </span>
-                </div>
-                <p className="text-lg font-black font-mono text-slate-900">{fmtKES(projectedEndMonth)}</p>
-                <p className="text-[10.5px] text-slate-500 font-medium mt-0.5 truncate">
-                    Projected vs {fmtShort(monthlyBilled)} billed this cycle
-                </p>
-            </Link>
-
-            {/* 2. Critical Multi-Month Arrears */}
-            <Link
-                href="/dashboard/unpaid"
-                className="group bg-white/95 backdrop-blur-xl rounded-[20px] p-4 border border-rose-200/80 shadow-[0_6px_22px_rgba(225,29,72,0.08)] hover:border-rose-400 hover:-translate-y-0.5 transition-all"
-            >
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-rose-700">
-                        <LuShieldAlert size={12} /> Delinquency Alert
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-rose-50 text-rose-700 border border-rose-200">
-                        {criticalTenantsCount} High Risk
-                    </span>
-                </div>
-                <p className="text-lg font-black font-mono text-rose-700">{fmtKES(criticalDebtSum)}</p>
-                <p className="text-[10.5px] text-slate-500 font-medium mt-0.5 truncate">
-                    Tenants 2+ months overdue · Click to recover
-                </p>
-            </Link>
-
-            {/* 3. Vacancy Opportunity */}
-            <Link
-                href="/dashboard/units"
-                className="group bg-white/95 backdrop-blur-xl rounded-[20px] p-4 border border-amber-200/80 shadow-[0_6px_22px_rgba(245,158,11,0.08)] hover:border-amber-400 hover:-translate-y-0.5 transition-all"
-            >
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-amber-800">
-                        <LuHouse size={12} /> Vacancy Upside
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-50 text-amber-800 border border-amber-200">
-                        {vacantUnitsCount} Vacant
-                    </span>
-                </div>
-                <p className="text-lg font-black font-mono text-slate-900">{fmtKES(vacancyOpportunityLoss)}/mo</p>
-                <p className="text-[10.5px] text-slate-500 font-medium mt-0.5 truncate">
-                    Untapped monthly rent potential across empty units
-                </p>
-            </Link>
-
-            {/* 4. Digital & Net Operating Yield */}
-            <Link
-                href="/dashboard/analytics"
-                className="group bg-white/95 backdrop-blur-xl rounded-[20px] p-4 border border-emerald-200/80 shadow-[0_6px_22px_rgba(5,150,105,0.08)] hover:border-emerald-400 hover:-translate-y-0.5 transition-all"
-            >
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-700">
-                        <LuLandmark size={12} /> Treasury Efficiency
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        {mpesaAdoptionRate}% Digital
-                    </span>
-                </div>
-                <p className="text-lg font-black font-mono text-emerald-700">{operatingMargin}% Margin</p>
-                <p className="text-[10.5px] text-slate-500 font-medium mt-0.5 truncate">
-                    Net profit retention after operating expenses
-                </p>
-            </Link>
+                        <div className="absolute top-0 inset-x-0 h-[3px]" style={{ background: c.topBar }} />
+                        <svg
+                            viewBox="0 0 160 32"
+                            preserveAspectRatio="none"
+                            className="absolute bottom-0 right-0 w-32 h-6 opacity-20 pointer-events-none"
+                        >
+                            <path d="M0,26 Q55,20 100,10 T160,4 L160,32 L0,32 Z" fill={c.waveStroke} />
+                        </svg>
+                        <div className="relative z-10 flex items-center justify-between gap-2 mb-1.5 pt-0.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                    className="w-7 h-7 rounded-xl flex items-center justify-center text-white shrink-0"
+                                    style={{ background: c.orbBg, boxShadow: c.orbShadow }}
+                                >
+                                    <Icon size={13} />
+                                </span>
+                                <span className="text-[10.5px] font-black text-slate-700 truncate">{c.title}</span>
+                            </div>
+                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-black border shrink-0 ${c.pillCls}`}>
+                                {c.pill}
+                            </span>
+                        </div>
+                        <p className={`relative z-10 text-base sm:text-[17px] font-black font-mono leading-tight ${c.valueCls}`}>
+                            {c.value}
+                        </p>
+                        <p className="relative z-10 text-[10px] text-slate-500 font-medium mt-0.5 truncate">
+                            {c.sub}
+                        </p>
+                    </Link>
+                );
+            })}
         </div>
     );
 }

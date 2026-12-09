@@ -37,10 +37,10 @@ const BADGE_TONES: Record<NonNullable<AuroraSelectOption['badgeTone']>, string> 
 };
 
 const ACTIVE_GRADIENTS: Record<NonNullable<AuroraSelectProps['accentColor']>, string> = {
-    indigo: 'bg-gradient-to-r from-[#071b45] via-indigo-700 to-purple-600 text-white shadow-sm',
-    emerald: 'bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 text-white shadow-sm',
-    purple: 'bg-gradient-to-r from-purple-700 via-violet-600 to-indigo-600 text-white shadow-sm',
-    blue: 'bg-gradient-to-r from-blue-700 via-indigo-600 to-cyan-600 text-white shadow-sm',
+    indigo: 'bg-gradient-to-r from-blue-600 via-indigo-500 to-purple-500 text-white shadow-sm',
+    emerald: 'bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 text-white shadow-sm',
+    purple: 'bg-gradient-to-r from-purple-600 via-violet-500 to-indigo-500 text-white shadow-sm',
+    blue: 'bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-500 text-white shadow-sm',
 };
 
 /**
@@ -160,25 +160,22 @@ export function AuroraSelect({
                 type="button"
                 disabled={disabled}
                 onClick={handleToggle}
-                className={`group flex items-center justify-between gap-2.5 w-full rounded-2xl border px-3 py-2 text-left transition-all shadow-xs ${
+                className={`group flex items-center justify-between gap-2 w-full rounded-xl border px-2.5 py-1.5 text-left transition-all shadow-sm ${
                     open
-                        ? 'bg-white border-indigo-500 ring-2 ring-indigo-500/20'
-                        : 'bg-[#f8faff] border-blue-200/85 hover:border-indigo-400 hover:bg-white'
+                        ? 'bg-white border-blue-500 ring-2 ring-blue-500/20'
+                        : 'bg-white border-blue-200/85 hover:border-blue-400 hover:bg-blue-50/30'
                 } ${disabled ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'} ${className}`}
             >
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                     {icon && (
-                        <span className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${iconBgClass}`}>
+                        <span className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${iconBgClass}`}>
                             {icon}
                         </span>
                     )}
                     <div className="min-w-0 flex-1">
-                        <p className={`text-xs font-extrabold truncate ${selected ? 'text-slate-900' : 'text-slate-400'}`}>
+                        <p className={`text-[11.5px] font-extrabold truncate ${selected ? 'text-slate-900' : 'text-slate-400'}`}>
                             {selected ? selected.label : placeholder}
                         </p>
-                        {selected?.subtitle && (
-                            <p className="text-[10px] text-slate-500 font-semibold truncate">{selected.subtitle}</p>
-                        )}
                     </div>
                 </div>
 
