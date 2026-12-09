@@ -56,6 +56,24 @@ export interface PaymentExportRow {
     recordedBy: string;
 }
 
+export interface PrepaymentExportRow {
+    no: number;
+    receiptCode: string;
+    tenantName: string;
+    phone: string;
+    locationName: string;
+    unitName: string;
+    monthlyRent: number;
+    advancePaid: number;
+    advanceRemaining: number;
+    targetPeriod: string;
+    status: string;
+    currentDebt: number;
+    methodLabel: string;
+    paymentDateLabel: string;
+    typeLabel: string;
+}
+
 const DEFAULT_ORG_NAME = 'ARMS — APARTMENT & RENTAL MANAGEMENT SYSTEM';
 
 function resolveOrg(org?: OrgProfileMeta) {
@@ -1072,6 +1090,300 @@ export function exportPaymentsToPDF(
           <td class="text-right" style="color:#fed7aa">KES ${sumArrears.toLocaleString()}</td>
           <td class="text-right" style="color:#bfdbfe">KES ${sumCurrent.toLocaleString()}</td>
           <td colspan="5" class="text-center">KCB STK Digital: KES ${sumKcb.toLocaleString()}</td>
+        </tr>`,
+    });
+}
+
+/**
+ * Generates an Ultra-Premium Prepayments & Advance Rent (.xlsx) workbook with Organization Header.
+ */
+export async function exportPrepaymentsToExcel(
+    rows: PrepaymentExportRow[],
+    reportTitle = 'Prepayments & Advance Rent Audit Ledger',
+    generatedBy = 'ARMS Admin',
+    orgProfile?: OrgProfileMeta
+) {
+    const org = resolveOrg(orgProfile);
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook();
+    wb.creator = org.companyName;
+    wb.created = new Date();
+
+    const ws = wb.addWorksheet('Advance Prepayments', {
+        pageSetup: {
+            orientation: 'landscape',
+            fitToPage: true,
+            fitToWidth: 1,
+            fitToHeight: 0,
+            margins: { left: 0.35, right: 0.35, top: 0.55, bottom: 0.55, header: 0.25, footer: 0.25 },
+        },
+        views: [{ state: 'frozen', xSplit: 0, ySplit: 7 }],
+    });
+
+    const COLS: Array<{
+        key: keyof PrepaymentExportRow;
+        header: string;
+        minWidth: number;
+        headerArgb: string;
+        type: 'center' | 'text' | 'currency';
+    }> = [
+        { key: 'no', header: '#', minWidth: 6, headerArgb: 'FF0F172A', type: 'center' },
+        { key: 'receiptCode', header: 'Receipt / Code', minWidth: 18, headerArgb: 'FF0F172A', type: 'center' },
+        { key: 'tenantName', header: 'Tenant Name', minWidth: 26, headerArgb: 'FF5B21B6', type: 'text' },
+        { key: 'phone', header: 'Phone', minWidth: 15, headerArgb: 'FF5B21B6', type: 'center' },
+        { key: 'locationName', header: 'Estate / Location', minWidth: 20, headerArgb: 'FF1D4ED8', type: 'text' },
+        { key: 'unitName', header: 'Unit / Room', minWidth: 14, headerArgb: 'FF1D4ED8', type: 'center' },
+        { key: 'monthlyRent', header: 'Base Rent', minWidth: 16, headerArgb: 'FF334155', type: 'currency' },
+        { key: 'advancePaid', header: 'Advance Paid', minWidth: 18, headerArgb: 'FF047857', type: 'currency' },
+        { key: 'advanceRemaining', header: 'Adv Remainder', minWidth: 17, headerArgb: 'FFB45309', type: 'currency' },
+        { key: 'targetPeriod', header: 'Target Future Period', minWidth: 18, headerArgb: 'FF0F766E', type: 'center' },
+        { key: 'status', header: 'Coverage Status', minWidth: 15, headerArgb: 'FF047857', type: 'center' },
+        { key: 'currentDebt', header: 'Current Arrears', minWidth: 16, headerArgb: 'FF9F1239', type: 'currency' },
+        { key: 'methodLabel', header: 'Method', minWidth: 15, headerArgb: 'FF0369A1', type: 'center' },
+        { key: 'paymentDateLabel', header: 'Recorded Date', minWidth: 20, headerArgb: 'FF334155', type: 'center' },
+        { key: 'typeLabel', header: 'Type', minWidth: 18, headerArgb: 'FF4C1D95', type: 'center' },
+    ];
+
+    const lastCol = colLetter(COLS.length);
+    const computedWidths = COLS.map((c) => Math.max(c.minWidth, c.header.length + 4));
+
+    ws.mergeCells(`A1:${lastCol}1`);
+    ws.getRow(1).height = 50;
+    const c1 = ws.getCell('A1');
+    c1.value = org.companyName.toUpperCase();
+    c1.font = { name: 'Calibri', size: 20, bold: true, color: { argb: 'FFFFFFFF' } };
+    c1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF071B45' } };
+    c1.alignment = { horizontal: 'center', vertical: 'middle' };
+    c1.border = medBorder('FF071B45');
+
+    ws.mergeCells(`A2:${lastCol}2`);
+    ws.getRow(2).height = 26;
+    const c2 = ws.getCell('A2');
+    c2.value = org.subline;
+    c2.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FFE0F2FE' } };
+    c2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1D4ED8' } };
+    c2.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    ws.mergeCells(`A3:${lastCol}3`);
+    ws.getRow(3).height = 30;
+    const c3 = ws.getCell('A3');
+    c3.value = reportTitle.toUpperCase();
+    c3.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+    c3.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF059669' } };
+    c3.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    ws.mergeCells('A4:H4');
+    ws.mergeCells(`I4:${lastCol}4`);
+    ws.getRow(4).height = 24;
+    const metaFill = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFEFF6FF' } };
+    const metaFont = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1E3A8A' } };
+    const m1 = ws.getCell('A4');
+    m1.value = `Generated: ${new Date().toLocaleString('en-KE', { dateStyle: 'full', timeStyle: 'short' })}`;
+    m1.font = metaFont;
+    m1.fill = metaFill;
+    m1.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+    m1.border = thinBorder('FFBFDBFE');
+
+    const m2 = ws.getCell('I4');
+    m2.value = `Prepared By: ${generatedBy}   |   Records in Scope: ${rows.length}`;
+    m2.font = metaFont;
+    m2.fill = metaFill;
+    m2.alignment = { horizontal: 'right', vertical: 'middle', indent: 1 };
+    m2.border = thinBorder('FFBFDBFE');
+
+    const sumAdv = rows.reduce((s, r) => s + r.advancePaid, 0);
+    const sumRem = rows.reduce((s, r) => s + r.advanceRemaining, 0);
+    const fullCount = rows.filter((r) => r.status === 'Paid').length;
+    const creditSum = rows.filter((r) => r.status === 'Credit').reduce((s, r) => s + r.advancePaid, 0);
+
+    ws.getRow(5).height = 30;
+    [
+        { range: 'A5:D5', label: `ENTRIES: ${rows.length} | TOTAL ADVANCE: KES ${sumAdv.toLocaleString()}`, bg: 'FFD1FAE5', fg: 'FF065F46', bd: 'FF6EE7B7' },
+        { range: 'E5:H5', label: `FULL MONTHS COVERED: ${fullCount}`, bg: 'FFDBEAFE', fg: 'FF1E40AF', bd: 'FF93C5FD' },
+        { range: 'I5:L5', label: `UNALLOCATED CREDITS: KES ${creditSum.toLocaleString()}`, bg: 'FFEDE9FE', fg: 'FF5B21B6', bd: 'FFC4B5FD' },
+        { range: `M5:${lastCol}5`, label: `ADV REMAINDER: KES ${sumRem.toLocaleString()}`, bg: 'FFFFEDD5', fg: 'FF9A3412', bd: 'FFFDBA74' },
+    ].forEach((b) => {
+        ws.mergeCells(b.range);
+        const cell = ws.getCell(b.range.split(':')[0]);
+        cell.value = b.label;
+        cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: b.fg } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: b.bg } };
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+        cell.border = thinBorder(b.bd);
+    });
+
+    ws.getRow(6).height = 10;
+
+    const headRow = ws.getRow(7);
+    headRow.height = 34;
+    COLS.forEach((col, i) => {
+        const cell = headRow.getCell(i + 1);
+        cell.value = col.header.toUpperCase();
+        cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: col.headerArgb } };
+        cell.alignment = {
+            horizontal: col.type === 'currency' ? 'right' : col.type === 'center' ? 'center' : 'left',
+            vertical: 'middle',
+            wrapText: true,
+        };
+        cell.border = medBorder('FF071B45');
+    });
+
+    rows.forEach((r, idx) => {
+        const row = ws.getRow(8 + idx);
+        row.height = 28;
+        const baseBg = idx % 2 === 1 ? 'FFF8FAFF' : 'FFFFFFFF';
+
+        COLS.forEach((col, cIdx) => {
+            const cell = row.getCell(cIdx + 1);
+            const val = r[col.key];
+            cell.value = col.type === 'currency' ? Number(val || 0) : (val || '—');
+
+            const strLen =
+                col.type === 'currency'
+                    ? `KES ${Number(val || 0).toLocaleString()}`.length
+                    : String(cell.value).length;
+            computedWidths[cIdx] = Math.max(computedWidths[cIdx], Math.min(44, strLen + 4));
+
+            if (col.type === 'currency') {
+                cell.numFmt = '"KES "#,##0';
+                cell.alignment = { horizontal: 'right', vertical: 'middle' };
+            } else if (col.type === 'center') {
+                cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            } else {
+                cell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+            }
+
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: baseBg } };
+            cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF1E293B' }, bold: col.key === 'tenantName' };
+
+            if (col.key === 'advancePaid') {
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFECFDF5' } };
+                cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF047857' } };
+            } else if (col.key === 'currentDebt') {
+                const owe = Number(val) || 0;
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: owe > 0 ? 'FFFFF1F2' : 'FFECFDF5' } };
+                cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: owe > 0 ? 'FFBE123C' : 'FF047857' } };
+            } else if (col.key === 'receiptCode') {
+                cell.font = { name: 'Consolas', size: 9.5, bold: true, color: { argb: 'FF334155' } };
+            }
+
+            cell.border = thinBorder('FFE2E8F0');
+        });
+    });
+
+    const tIdx = 8 + rows.length;
+    const tRow = ws.getRow(tIdx);
+    tRow.height = 32;
+    const totMap: Partial<Record<keyof PrepaymentExportRow, number | string>> = {
+        tenantName: `GRAND TOTALS (${rows.length} PREPAYMENTS)`,
+        advancePaid: sumAdv,
+        advanceRemaining: sumRem,
+    };
+
+    COLS.forEach((col, cIdx) => {
+        const cell = tRow.getCell(cIdx + 1);
+        const val = totMap[col.key] ?? '';
+        cell.value = val;
+        if (col.type === 'currency' && typeof val === 'number') cell.numFmt = '"KES "#,##0';
+        cell.alignment = {
+            horizontal: col.type === 'currency' ? 'right' : col.key === 'tenantName' ? 'left' : 'center',
+            vertical: 'middle',
+            indent: col.key === 'tenantName' ? 1 : 0,
+        };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E1B4B' } };
+        cell.font = {
+            name: 'Calibri',
+            size: 10.5,
+            bold: true,
+            color: { argb: col.key === 'advancePaid' ? 'FFA7F3D0' : 'FFFFFFFF' },
+        };
+        cell.border = medBorder('FF071B45');
+    });
+
+    COLS.forEach((_, i) => {
+        ws.getColumn(i + 1).width = computedWidths[i];
+    });
+    ws.autoFilter = {
+        from: { row: 7, column: 1 },
+        to: { row: 7 + Math.max(rows.length, 1), column: COLS.length },
+    };
+    await downloadWorkbook(wb, 'ARMS_Advance_Prepayments_Ledger');
+}
+
+/**
+ * Opens an A4 Landscape print-ready Prepayments & Advance Rent PDF with Organization Header.
+ */
+export function exportPrepaymentsToPDF(
+    rows: PrepaymentExportRow[],
+    reportTitle = 'Prepayments & Advance Rent Audit Ledger',
+    generatedBy = 'ARMS Admin',
+    orgProfile?: OrgProfileMeta
+) {
+    const org = resolveOrg(orgProfile);
+    const sumAdv = rows.reduce((s, r) => s + r.advancePaid, 0);
+    const sumRem = rows.reduce((s, r) => s + r.advanceRemaining, 0);
+    const fullCount = rows.filter((r) => r.status === 'Paid').length;
+    const creditSum = rows.filter((r) => r.status === 'Credit').reduce((s, r) => s + r.advancePaid, 0);
+    const uniqueTenants = new Set(rows.map((r) => `${r.tenantName}|${r.unitName}`)).size;
+
+    renderPortfolioPdfWindow({
+        org,
+        reportTitle,
+        generatedBy,
+        recordCountLabel: `${rows.length} Prepayments`,
+        kpis: [
+            { label: 'Tenants Ahead', value: `${uniqueTenants} Tenants`, tone: 'blue' },
+            { label: 'Total Advance Rent', value: `KES ${sumAdv.toLocaleString()}`, tone: 'emerald' },
+            { label: 'Full Months Paid', value: `${fullCount} Covered`, tone: 'purple' },
+            { label: 'Unallocated Credit', value: `KES ${creditSum.toLocaleString()}`, tone: 'amber' },
+            { label: 'Advance Remainder', value: `KES ${sumRem.toLocaleString()}`, tone: 'rose' },
+        ],
+        bandHeaders: [
+            { label: 'Receipt & Tenant Identity', colSpan: 3, cls: 'b-dark', align: 'left' },
+            { label: 'Estate, Unit & Base Rent', colSpan: 3, cls: 'b-blue', align: 'center' },
+            { label: 'Advance Coverage (KES)', colSpan: 4, cls: 'b-emerald', align: 'center' },
+            { label: 'Arrears & Audit Channel', colSpan: 3, cls: 'b-rose', align: 'center' },
+        ],
+        colHeaders: [
+            { label: '#', align: 'center' },
+            { label: 'Receipt / Code', align: 'center' },
+            { label: 'Tenant', align: 'left' },
+            { label: 'Estate / Unit', align: 'left' },
+            { label: 'Base Rent', align: 'right' },
+            { label: 'Target Period', align: 'center' },
+            { label: 'Advance Paid', align: 'right' },
+            { label: 'Adv Rem.', align: 'right' },
+            { label: 'Status', align: 'center' },
+            { label: 'Type', align: 'center' },
+            { label: 'Current Debt', align: 'right' },
+            { label: 'Channel', align: 'center' },
+            { label: 'Recorded Date', align: 'center' },
+        ],
+        bodyRowsHtml: rows
+            .map(
+                (r) => `<tr>
+          <td class="text-center">${r.no}</td>
+          <td class="text-center" style="font-family:monospace;font-weight:700">${escapeHtml(r.receiptCode)}</td>
+          <td class="text-left" style="font-weight:800">${escapeHtml(r.tenantName)}<div style="font-size:8.5px;color:#64748b">${escapeHtml(r.phone || '—')}</div></td>
+          <td class="text-left">${escapeHtml(r.locationName)} <span style="color:#4338ca;font-weight:700">(${escapeHtml(r.unitName)})</span></td>
+          <td class="text-right">KES ${r.monthlyRent.toLocaleString()}</td>
+          <td class="text-center" style="font-weight:700;color:#0f766e">${escapeHtml(r.targetPeriod)}</td>
+          <td class="text-right" style="color:#047857;font-weight:900">KES ${r.advancePaid.toLocaleString()}</td>
+          <td class="text-right" style="color:#b45309">${r.advanceRemaining > 0 ? `KES ${r.advanceRemaining.toLocaleString()}` : '—'}</td>
+          <td class="text-center" style="font-weight:800">${escapeHtml(r.status)}</td>
+          <td class="text-center" style="font-size:9px">${escapeHtml(r.typeLabel)}</td>
+          <td class="text-right" style="color:${r.currentDebt > 0 ? '#be123c' : '#047857'};font-weight:800">${r.currentDebt > 0 ? `KES ${r.currentDebt.toLocaleString()}` : 'Clear'}</td>
+          <td class="text-center" style="font-weight:700">${escapeHtml(r.methodLabel)}</td>
+          <td class="text-center" style="font-size:9px">${escapeHtml(r.paymentDateLabel)}</td>
+        </tr>`
+            )
+            .join(''),
+        totalsRowHtml: `<tr>
+          <td colspan="6" class="text-right">LEDGER TOTALS (${rows.length} PREPAYMENTS):</td>
+          <td class="text-right" style="color:#a7f3d0">KES ${sumAdv.toLocaleString()}</td>
+          <td class="text-right" style="color:#fed7aa">KES ${sumRem.toLocaleString()}</td>
+          <td colspan="5" class="text-center">${fullCount} Full Covered · Credits: KES ${creditSum.toLocaleString()}</td>
         </tr>`,
     });
 }
