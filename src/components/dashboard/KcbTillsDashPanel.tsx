@@ -316,7 +316,7 @@ export function KcbTillsDashPanel({
             {/* Glassmorphic Filter Control Bar (AuroraSelect replacing native select) */}
             <div className="px-4 py-3 border-b border-slate-100 bg-gradient-to-r from-[#f8fbff] to-[#f0f7ff]">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                    <div className="flex items-center gap-2 px-3 py-1.5 bg-white rounded-2xl border border-slate-200/80 shadow-xs focus-within:border-blue-400 transition">
+                    <div className="flex items-center gap-2 px-3 py-1.5 bg-white rounded-2xl border border-slate-200/80 shadow-sm focus-within:border-blue-400 transition">
                         <div className="w-7 h-7 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
                             <LuCalendar size={13} />
                         </div>
@@ -336,7 +336,7 @@ export function KcbTillsDashPanel({
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-2 px-3 py-1.5 bg-white rounded-2xl border border-slate-200/80 shadow-xs focus-within:border-emerald-400 transition">
+                    <div className="flex items-center gap-2 px-3 py-1.5 bg-white rounded-2xl border border-slate-200/80 shadow-sm focus-within:border-emerald-400 transition">
                         <div className="w-7 h-7 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
                             <LuCalendar size={13} />
                         </div>
@@ -479,7 +479,7 @@ export function KcbTillsDashPanel({
                                 </div>
 
                                 <div className="text-right shrink-0">
-                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/20 border border-white/25 text-white text-[10.5px] font-black shadow-xs">
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/20 border border-white/25 text-white text-[10.5px] font-black shadow-sm">
                                         <LuTrendingUp size={11} />
                                         {till.txnCount} txns
                                     </span>

@@ -122,6 +122,54 @@ export async function GET(req: NextRequest) {
             ctQ,
         ]);
 
+        // Also include recent payments & KCB STK telemetry for matched tenants cleanly
+        const matchedTenantIds = (tenRes.data || []).map((t: any) => t.tenant_id).filter(Boolean);
+        let tenantPayRows: any[] = [];
+        let tenantStkRows: any[] = [];
+        if (matchedTenantIds.length > 0) {
+            let tPayQ = supabaseAdmin
+                .from('arms_payments')
+                .select('payment_id, amount, payment_method, mpesa_receipt, mpesa_phone, reference_no, payment_date, notes, location_id, arms_tenants(tenant_name, phone, arms_units(unit_name)), arms_locations(location_name)')
+                .in('tenant_id', matchedTenantIds)
+                .order('payment_date', { ascending: false })
+                .limit(6);
+
+            let tStkQ = supabaseAdmin
+                .from('arms_kcb_stk_requests')
+                .select('checkout_request_id, invoice_number, mpesa_receipt, phone, amount, amount_paid, status, result_desc, created_at, location_id, arms_tenants(tenant_name, arms_units(unit_name))')
+                .in('tenant_id', matchedTenantIds)
+                .order('created_at', { ascending: false })
+                .limit(5);
+
+            if (locationId && !Number.isNaN(locationId)) {
+                tPayQ = tPayQ.eq('location_id', locationId);
+                tStkQ = tStkQ.eq('location_id', locationId);
+            }
+
+            const [tPayRes, tStkRes] = await Promise.all([tPayQ, tStkQ]);
+            tenantPayRows = tPayRes.data || [];
+            tenantStkRows = tStkRes.data || [];
+        }
+
+        const mergedPayments: any[] = [];
+        const seenPayIds = new Set<number>();
+        for (const p of [...(payRes.data || []), ...tenantPayRows]) {
+            if (!seenPayIds.has(p.payment_id)) {
+                seenPayIds.add(p.payment_id);
+                mergedPayments.push(p);
+            }
+        }
+
+        const mergedStks: any[] = [];
+        const seenStkIds = new Set<string>();
+        for (const s of [...(stkRes.data || []), ...tenantStkRows]) {
+            const key = String(s.checkout_request_id || '');
+            if (key && !seenStkIds.has(key)) {
+                seenStkIds.add(key);
+                mergedStks.push(s);
+            }
+        }
+
         const results: GlobalSearchResultItem[] = [];
 
         // 1. Tenants
@@ -142,18 +190,19 @@ export async function GET(req: NextRequest) {
         }
 
         // 2. Payments & Receipts
-        for (const p of payRes.data || []) {
+        for (const p of mergedPayments.slice(0, 10)) {
             const tenant = (p as any).arms_tenants;
             const rec = p.mpesa_receipt || p.reference_no || `PAY-${p.payment_id}`;
             const isKcb =
                 String(p.payment_method || '').toLowerCase().includes('kcb') ||
                 String(p.notes || '').toLowerCase().includes('kcb');
             const targetBase = isKcb ? '/dashboard/kcb-transactions' : '/dashboard/payments';
+            const datePart = p.payment_date ? `${String(p.payment_date).slice(0, 10)} · ` : '';
             results.push({
                 id: `pay-${p.payment_id}`,
                 category: 'payment',
                 title: `${rec} · ${fmt(p.amount)}`,
-                subtitle: `${tenant?.tenant_name || 'Tenant'} (${tenant?.arms_units?.unit_name || '—'}) · ${p.payment_method || 'Payment'}`,
+                subtitle: `${datePart}${tenant?.tenant_name || 'Tenant'} (${tenant?.arms_units?.unit_name || '—'}) · ${p.payment_method || 'Payment'}`,
                 badge: isKcb ? 'KCB Buni' : p.payment_method || 'Receipt',
                 tone: isKcb ? 'cyan' : 'emerald',
                 href: `${targetBase}?search=${encodeURIComponent(rec)}`,
@@ -162,15 +211,16 @@ export async function GET(req: NextRequest) {
         }
 
         // 3. KCB STK Push Telemetry
-        for (const s of stkRes.data || []) {
+        for (const s of mergedStks.slice(0, 8)) {
             const tenant = (s as any).arms_tenants;
             const searchTerm = s.mpesa_receipt || s.checkout_request_id || s.phone || rawQ;
             const st = String(s.status || 'Pending').toLowerCase();
+            const datePart = s.created_at ? `${String(s.created_at).slice(0, 10)} · ` : '';
             results.push({
                 id: `stk-${s.checkout_request_id}`,
                 category: 'kcb_stk',
                 title: `STK: ${s.mpesa_receipt || s.checkout_request_id?.slice(0, 18) || s.phone}`,
-                subtitle: `${tenant?.tenant_name || s.phone || 'Tenant'} · ${s.result_desc || s.status || 'Pending'}`,
+                subtitle: `${datePart}${tenant?.tenant_name || s.phone || 'Tenant'} · ${s.result_desc || s.status || 'Pending'}`,
                 badge: `${s.status || 'Pending'} · ${fmt(s.amount_paid || s.amount || 0)}`,
                 tone: st === 'completed' || st === 'success' ? 'emerald' : st === 'failed' ? 'rose' : 'blue',
                 href: `/dashboard/kcb-transactions?search=${encodeURIComponent(searchTerm)}`,
