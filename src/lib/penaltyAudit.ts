@@ -177,43 +177,62 @@ export function evaluatePenaltyEligibilityForTenant(opts: {
         return rawMs;
     };
 
-    const preCutoffPayments: any[] = [];
     const postCutoffPayments: any[] = [];
-    let preCutoffRentPaid = 0;
-    let totalRentPaymentsAll = 0;
-    let explicitAllPenClr = 0;
-    let explicitPostPenClr = 0;
+    let preCutoffGrossPaid = 0;
+    let postCutoffGrossPaid = 0;
+    let totalGrossPaymentsAll = 0;
+    let preExplicitUnallocatedPen = 0;
+    let postExplicitUnallocatedPen = 0;
     let postCreditTags = 0;
 
     for (const p of tPayments) {
         const pAmt = Math.max(0, Number(p.amount) || 0);
         if (pAmt <= 0) continue;
 
-        const penClr = Math.min(pAmt, parseTagNumber(p.notes, 'PenaltyCleared'));
-        const rentPart = Math.max(0, pAmt - penClr);
-        const effMs = getEffectivePaymentMs(p);
+        const notesStr = String(p.notes || '');
+        // Extract pure rent amount for Move-in / Deposit bundles when explicitly allocated
+        let rentBase = pAmt;
+        if (/Move-in payment/i.test(notesStr) && (/\[ArrearsPaid:/i.test(notesStr) || /\[CurrentRentPaid:/i.test(notesStr))) {
+            const taggedSum =
+                parseTagNumber(notesStr, 'ArrearsPaid') +
+                parseTagNumber(notesStr, 'CurrentRentPaid') +
+                parseTagNumber(notesStr, 'CreditConsumed') +
+                parseTagNumber(notesStr, 'Credit');
+            if (taggedSum > 0 && taggedSum < pAmt) {
+                rentBase = taggedSum;
+            }
+        }
 
-        explicitAllPenClr += penClr;
-        totalRentPaymentsAll += rentPart;
+        const penClr = Math.min(rentBase, parseTagNumber(notesStr, 'PenaltyCleared'));
+        const hasRentTags = /\[ArrearsPaid:/i.test(notesStr) || /\[CurrentRentPaid:/i.test(notesStr);
+        const taggedRent =
+            parseTagNumber(notesStr, 'ArrearsPaid') +
+            parseTagNumber(notesStr, 'CurrentRentPaid') +
+            parseTagNumber(notesStr, 'Credit');
+        const unallocatedForPen = hasRentTags ? Math.max(0, Math.min(penClr, rentBase - taggedRent)) : penClr;
+
+        const effMs = getEffectivePaymentMs(p);
+        totalGrossPaymentsAll += rentBase;
 
         if (effMs > 0 && effMs < graceCutoffMs) {
-            preCutoffPayments.push(p);
-            preCutoffRentPaid += rentPart;
+            preCutoffGrossPaid += rentBase;
+            preExplicitUnallocatedPen += unallocatedForPen;
         } else {
             postCutoffPayments.push(p);
-            explicitPostPenClr += penClr;
-            postCreditTags += parseTagNumber(p.notes, 'Credit');
+            postCutoffGrossPaid += rentBase;
+            postExplicitUnallocatedPen += unallocatedForPen;
+            postCreditTags += parseTagNumber(notesStr, 'Credit');
         }
     }
 
-    // Account for earlier-month Paid penalties cleared via webhooks without [PenaltyCleared:X] notes tags
+    // Use authoritative prior Paid penalties in arms_penalties (< targetMonth) so duplicate/stale
+    // [PenaltyCleared:X] UI notes tags on Waived or split payments NEVER double-subtract rent.
     const priorPaidPenSum = priorPaidPenalties.reduce(
         (s: number, pen: any) => s + Math.max(0, Number(pen.amount) || 0),
         0
     );
-    const untaggedPriorPaidPen = Math.max(0, priorPaidPenSum - explicitAllPenClr);
 
-    const untaggedPreCutoffPen = priorPaidPenalties
+    const settledPreCutoffPen = priorPaidPenalties
         .filter((pen: any) => {
             if (!pen.updated_at && !pen.created_at) return false;
             const pMs = getPaymentTimestampMs(pen.updated_at || pen.created_at);
@@ -221,16 +240,12 @@ export function evaluatePenaltyEligibilityForTenant(opts: {
         })
         .reduce((s: number, pen: any) => s + Math.max(0, Number(pen.amount) || 0), 0);
 
-    const effectivePrePenDeduction =
-        explicitAllPenClr > 0
-            ? Math.min(untaggedPriorPaidPen, untaggedPreCutoffPen)
-            : untaggedPreCutoffPen > 0
-            ? untaggedPreCutoffPen
-            : postCutoffPayments.length === 0
-            ? untaggedPriorPaidPen
-            : 0;
+    const effectivePrePenDeduction = Math.min(
+        priorPaidPenSum,
+        Math.max(settledPreCutoffPen, preExplicitUnallocatedPen)
+    );
 
-    const netPreCutoffRentPaid = Math.max(0, preCutoffRentPaid - effectivePrePenDeduction);
+    const netPreCutoffRentPaid = Math.max(0, preCutoffGrossPaid - effectivePrePenDeduction);
 
     // Capture true legacy pre-system Paid bills or admin balance deductions/credits cleanly
     const totalSettledBills = tBills.reduce((s: number, b: any) => {
@@ -241,13 +256,22 @@ export function evaluatePenaltyEligibilityForTenant(opts: {
         return s + paidOrAdjusted;
     }, 0);
     const totalSettledAll = totalSettledBills + Math.max(0, -(Number(t.balance) || 0));
-    const netRecordedRentPaid = Math.max(0, totalRentPaymentsAll - untaggedPriorPaidPen);
+    const netRecordedRentPaid = Math.max(0, totalGrossPaymentsAll - priorPaidPenSum);
     const trueLegacyOrAdjustedCredit = Math.max(
         0,
         Math.round((totalSettledAll - netRecordedRentPaid) * 100) / 100
     );
 
-    const preCutoffRentPool = Math.round((trueLegacyOrAdjustedCredit + netPreCutoffRentPaid) * 100) / 100;
+    let preCutoffRentPool = Math.round((trueLegacyOrAdjustedCredit + netPreCutoffRentPaid) * 100) / 100;
+
+    // When targetBill exists in arms_billing, cap preCutoffRentPool against ledger-settled bills
+    // minus net post-cutoff payments so unbilled legacy deposit bundles cannot mask genuine arrears.
+    if (targetBill) {
+        const postPenRem = Math.max(0, priorPaidPenSum - effectivePrePenDeduction);
+        const netPostCutoffPaid = Math.max(0, postCutoffGrossPaid - postExplicitUnallocatedPen - postPenRem);
+        const maxLedgerPreCutoff = Math.max(0, Math.round((totalSettledAll - netPostCutoffPaid) * 100) / 100);
+        preCutoffRentPool = Math.min(preCutoffRentPool, maxLedgerPreCutoff);
+    }
 
     // Build chronological obligations from earliest start month / bill month through targetMonth
     const rawStart = t.billing_start_month || t.move_in_date || t.created_at?.slice(0, 10);
@@ -311,7 +335,7 @@ export function evaluatePenaltyEligibilityForTenant(opts: {
     const negativeCredit = totalUnpaidAcrossAllBills <= 1 ? Math.max(0, -(Number(t.balance) || 0)) : 0;
     const alreadyPaidWithPenalty =
         eligible &&
-        (explicitPostPenClr >= targetExpected.expectedPenalty - 1 ||
+        (postExplicitUnallocatedPen >= targetExpected.expectedPenalty - 1 ||
             (totalUnpaidAcrossAllBills <= 1 &&
                 Math.max(postCreditTags, negativeCredit) >= targetExpected.expectedPenalty - 1));
 

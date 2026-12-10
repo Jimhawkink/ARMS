@@ -185,4 +185,88 @@ describe('ARMS Penalty Audit Accuracy (5th Midnight EAT Cutoff)', () => {
             new Date('2026-12-06T00:00:00+03:00').getTime()
         );
     });
+
+    it('ignores duplicate [PenaltyCleared:X] UI tags when prior penalty was Waived (TID 128)', () => {
+        const res = evaluatePenaltyEligibilityForTenant({
+            targetMonth: '2026-12',
+            tenant: { ...baseTenant, tenant_id: 128, monthly_rent: 3700, balance: 0, billing_start_month: '2026-10' },
+            bills: [
+                { billing_id: 1, billing_month: '2026-10', rent_amount: 3700, amount_paid: 3700, balance: 0, status: 'Paid' },
+                { billing_id: 2, billing_month: '2026-11', rent_amount: 3700, amount_paid: 3700, balance: 0, status: 'Paid' },
+            ],
+            payments: [
+                { payment_id: 1, amount: 3700, payment_date: '2026-10-03T10:00:00+03:00' },
+                { payment_id: 2, amount: 3700, payment_date: '2026-11-17T12:15:00+03:00', notes: '[PenaltyCleared:370]' },
+                { payment_id: 3, amount: 3700, payment_date: '2026-11-17T12:16:00+03:00', notes: '[PenaltyCleared:370]' },
+            ],
+            priorPaidPenalties: [], // Nov penalty was Waived, NOT Paid
+            deps: TEST_DEPS,
+        });
+
+        expect(res.eligible).toBe(false);
+        expect(res.unpaidAtGraceOnTarget).toBe(0);
+    });
+
+    it('caps prior penalty deduction at authoritative Paid arms_penalties sum (TID 70)', () => {
+        const res = evaluatePenaltyEligibilityForTenant({
+            targetMonth: '2026-12',
+            tenant: { ...baseTenant, tenant_id: 70, monthly_rent: 4500, balance: 0, billing_start_month: '2026-10' },
+            bills: [
+                { billing_id: 1, billing_month: '2026-10', rent_amount: 4500, amount_paid: 4500, balance: 0, status: 'Paid' },
+                { billing_id: 2, billing_month: '2026-11', rent_amount: 4500, amount_paid: 4500, balance: 0, status: 'Paid' },
+            ],
+            payments: [
+                { payment_id: 1, amount: 5000, payment_date: '2026-11-10T12:23:00+03:00', notes: '[PenaltyCleared:500] [ArrearsPaid:4500][CurrentRentPaid:500]' },
+                { payment_id: 2, amount: 4500, payment_date: '2026-11-18T18:42:00+03:00', notes: '[ArrearsPaid:0][CurrentRentPaid:3998][PenaltyCleared:450]' },
+                { payment_id: 3, amount: 4500, payment_date: '2026-10-02T10:00:00+03:00' },
+            ],
+            priorPaidPenalties: [{ penalty_id: 10, amount: 450, updated_at: '2026-11-18T15:42:19Z' }],
+            deps: TEST_DEPS,
+        });
+
+        expect(res.eligible).toBe(false);
+        expect(res.unpaidAtGraceOnTarget).toBe(0);
+    });
+
+    it('excludes Move-in security deposit portion when [CurrentRentPaid] explicitly tags rent (TID 276)', () => {
+        const res = evaluatePenaltyEligibilityForTenant({
+            targetMonth: '2026-12',
+            tenant: { ...baseTenant, tenant_id: 276, monthly_rent: 3500, balance: 2000, billing_start_month: '2026-09', move_in_date: '2026-09-01' },
+            bills: [
+                { billing_id: 1, billing_month: '2026-09', rent_amount: 3500, amount_paid: 3500, balance: 0, status: 'Paid' },
+                { billing_id: 2, billing_month: '2026-10', rent_amount: 3500, amount_paid: 3500, balance: 0, status: 'Paid' },
+                { billing_id: 3, billing_month: '2026-11', rent_amount: 3500, amount_paid: 3500, balance: 0, status: 'Paid' },
+                { billing_id: 4, billing_month: '2026-12', rent_amount: 3500, amount_paid: 1500, balance: 2000, status: 'Partial' },
+            ],
+            payments: [
+                { payment_id: 1, amount: 7000, payment_date: '2026-09-22T13:59:00Z', notes: 'Move-in payment [ArrearsPaid:0][CurrentRentPaid:3500][BillsCleared:1]' },
+                { payment_id: 2, amount: 7000, payment_date: '2026-11-07T16:15:00Z', notes: '[ArrearsPaid:3500][CurrentRentPaid:3500]' },
+                { payment_id: 3, amount: 1500, payment_date: '2026-12-06T16:53:00Z', notes: '[ArrearsPaid:0][CurrentRentPaid:1500]' },
+            ],
+            deps: TEST_DEPS,
+        });
+
+        expect(res.eligible).toBe(true);
+        expect(res.unpaidAtGraceOnTarget).toBe(3500);
+    });
+
+    it('caps unbilled lump payment excess against settled billing ledger when targetBill exists (TID 74)', () => {
+        const res = evaluatePenaltyEligibilityForTenant({
+            targetMonth: '2026-12',
+            tenant: { ...baseTenant, tenant_id: 74, monthly_rent: 4500, balance: 200, billing_start_month: '2026-10' },
+            bills: [
+                { billing_id: 1, billing_month: '2026-10', rent_amount: 4500, amount_paid: 4500, balance: 0, status: 'Paid' },
+                { billing_id: 2, billing_month: '2026-11', rent_amount: 4500, amount_paid: 4500, balance: 0, status: 'Paid' },
+                { billing_id: 3, billing_month: '2026-12', rent_amount: 4500, amount_paid: 4300, balance: 200, status: 'Partial' },
+            ],
+            payments: [
+                { payment_id: 1, amount: 13500, payment_date: '2026-11-12T10:00:00Z', notes: '[ArrearsPaid:4500][CurrentRentPaid:4500]' },
+                { payment_id: 2, amount: 4300, payment_date: '2026-12-08T18:17:00Z', notes: '[ArrearsPaid:0][CurrentRentPaid:4300]' },
+            ],
+            deps: TEST_DEPS,
+        });
+
+        expect(res.eligible).toBe(true);
+        expect(res.unpaidAtGraceOnTarget).toBe(4500);
+    });
 });

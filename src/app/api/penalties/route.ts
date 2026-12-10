@@ -49,14 +49,14 @@ export async function GET(req: NextRequest) {
         // ── Single Tenant Mode (e.g. for Pay Rent Modal & Mobile App) ────────
         if (tenantId) {
             try {
+                // Clean closed/waived 2026-11 post-waiver stale rows without ever inserting new Nov penalties
                 if (currentMonth > '2026-11') {
                     await syncPenaltiesForMonth({ targetMonth: '2026-11', tenantId });
-                    // Audit previous month if later than 2026-12 (e.g. 2026-12 during Jan 2027)
                     const [cy, cm] = currentMonth.split('-').map(Number);
                     const py = cm === 1 ? cy - 1 : cy;
                     const pm = cm === 1 ? 12 : cm - 1;
                     const prevMonth = `${py}-${String(pm).padStart(2, '0')}`;
-                    if (prevMonth > '2026-11') {
+                    if (prevMonth >= '2026-12') {
                         await syncPenaltiesForMonth({ targetMonth: prevMonth, tenantId });
                     }
                 }
