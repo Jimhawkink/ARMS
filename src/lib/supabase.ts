@@ -2772,9 +2772,9 @@ export async function calculateUnpaidRent(locationId?: number, forceRefresh = fa
         }
 
         const paymentsList = allPayments || [];
-        const nowLocal = new Date();
-        const currentMonth = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}`;
-        const currentDay = nowLocal.getDate();
+        const nowLocal = new Date(Date.now() + 3 * 60 * 60 * 1000);
+        const currentMonth = `${nowLocal.getUTCFullYear()}-${String(nowLocal.getUTCMonth() + 1).padStart(2, '0')}`;
+        const currentDay = nowLocal.getUTCDate();
 
         const results = activeTenants.map(tenant => {
             // billing_start_month is authoritative; fall back to move_in_date
@@ -2787,9 +2787,9 @@ export async function calculateUnpaidRent(locationId?: number, forceRefresh = fa
 
             const expectedMonths: string[] = [];
             let [sy, sm] = moveInMonth.split('-').map(Number);
-            // Bill only up to current month
-            let nextMonthYear = nowLocal.getFullYear();
-            let nextMonth = nowLocal.getMonth() + 1; // +1 for 0-index to get current month
+            // Bill only up to current month in Nairobi EAT
+            let nextMonthYear = nowLocal.getUTCFullYear();
+            let nextMonth = nowLocal.getUTCMonth() + 1;
             if (nextMonth > 12) { nextMonth = 1; nextMonthYear++; }
             const [ey, em] = [nextMonthYear, nextMonth];
             while (sy < ey || (sy === ey && sm <= em)) {
@@ -2849,8 +2849,12 @@ export async function calculateUnpaidRent(locationId?: number, forceRefresh = fa
 
                 if (ma.balance > 0) {
                     const isCurrent = ma.month === currentMonth;
-                    // 10% flat monthly late penalty starting on 6th
-                    const autoCurPenalty = currentDay >= 6 ? Math.round(Number(ma.rent || monthlyRent || 0) * 0.10) : 0;
+                    const exemptCurrent = isExemptFromMoveInPenalty(currentMonth, tenant.move_in_date);
+                    // 10% flat monthly late penalty starting on 6th EAT (only when not move-in exempt)
+                    const autoCurPenalty =
+                        currentDay >= 6 && !exemptCurrent
+                            ? Math.round(Number(ma.rent || monthlyRent || 0) * 0.10)
+                            : 0;
                     const monthPenalty = isCurrent ? (dbPenalty > 0 ? dbPenalty : autoCurPenalty) : 0;
 
                     unpaidMonths.push({
@@ -2865,11 +2869,12 @@ export async function calculateUnpaidRent(locationId?: number, forceRefresh = fa
                 }
             }
 
-            // Accurate total penalty: use database active penalties if present or 10% flat from 6th
-            const autoCurPenalty = currentDay >= 6 ? Math.round(Number(monthlyRent || 0) * 0.10) : 0;
-            const totalPenalty = dbPenalty > 0 
-                ? dbPenalty 
-                : (unpaidMonths.length > 0 && currentDay >= 6 ? autoCurPenalty : 0);
+            // Accurate total penalty: prefer authoritative DB active penalties; fallback only when currentMonth is genuinely unpaid past 5th EAT and not exempt
+            const curMonthUnpaid = unpaidMonths.some((u) => u.month === currentMonth && u.balance > 1);
+            const exemptCurrent = isExemptFromMoveInPenalty(currentMonth, tenant.move_in_date);
+            const autoCurPenalty =
+                currentDay >= 6 && !exemptCurrent ? Math.round(Number(monthlyRent || 0) * 0.10) : 0;
+            const totalPenalty = dbPenalty > 0 ? dbPenalty : curMonthUnpaid ? autoCurPenalty : 0;
 
             return {
                 ...tenant,
@@ -3938,11 +3943,11 @@ function localMonthStr(d: Date = new Date()): string {
  *  ONLY applies to the current month onwards (November 2026+).
  *  Safe to call repeatedly — unique constraint prevents duplicates. */
 export async function generatePenalties(locationId?: number): Promise<{ generated: number; skipped: number }> {
-    const today = new Date();
-    const todayDay = today.getDate();
-    const currentMonth = localMonthStr(today); // e.g. "2026-11"
+    const today = new Date(Date.now() + 3 * 60 * 60 * 1000);
+    const todayDay = today.getUTCDate();
+    const currentMonth = `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, '0')}`;
 
-    // No penalties on or before the 5th of the month (5th is the payment due date grace)
+    // No penalties on or before the 5th of the month EAT (5th is the payment due date grace)
     if (todayDay < 6) return { generated: 0, skipped: 0 };
 
     // Only look at CURRENT month bills (November 2026 onwards by nature of running now)

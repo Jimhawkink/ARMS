@@ -12,6 +12,8 @@ import {
     calculateMoveInProratedRent,
     isExemptFromMoveInPenalty,
 } from "@/lib/supabase";
+import { getNairobiNow, getPaymentTimestampMs, localMonthStr } from "@/lib/penaltyAudit";
+import { syncPenaltiesForMonth } from "@/lib/penaltySync";
 
 export const dynamic = "force-dynamic";
 
@@ -282,21 +284,32 @@ export async function POST(req: NextRequest) {
             ].filter(Boolean).join("");
             const finalNotes = cleanNotes ? `${metaTags} ${cleanNotes}` : metaTags;
 
+            const optionalPayMs = updates.payment_date ? getPaymentTimestampMs(updates.payment_date) : 0;
+            const patchPayload: Record<string, any> = {
+                amount: newAmount,
+                payment_method: updates.payment_method,
+                mpesa_receipt: updates.mpesa_receipt || null,
+                mpesa_phone: updates.mpesa_phone || null,
+                reference_no: updates.reference_no || null,
+                notes: finalNotes,
+                recorded_by: updates.recorded_by || oldPayment.recorded_by,
+            };
+            if (optionalPayMs > 0) {
+                patchPayload.payment_date = new Date(optionalPayMs).toISOString();
+            }
+
             const { data: updated, error: updateErr } = await supabase
                 .from("arms_payments")
-                .update({
-                    amount: newAmount,
-                    payment_method: updates.payment_method,
-                    mpesa_receipt: updates.mpesa_receipt || null,
-                    mpesa_phone: updates.mpesa_phone || null,
-                    reference_no: updates.reference_no || null,
-                    notes: finalNotes,
-                    recorded_by: updates.recorded_by || oldPayment.recorded_by,
-                })
+                .update(patchPayload)
                 .eq("payment_id", paymentId)
                 .select()
                 .single();
             if (updateErr) throw updateErr;
+
+            await syncPenaltiesForMonth({
+                targetMonth: localMonthStr(getNairobiNow()),
+                tenantId: oldPayment.tenant_id,
+            }).catch(() => {});
 
             return NextResponse.json({
                 success: true,

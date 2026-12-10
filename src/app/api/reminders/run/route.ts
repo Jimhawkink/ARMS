@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { getNairobiNow, localMonthStr } from '@/lib/penaltyAudit';
+import { syncPenaltiesForMonth } from '@/lib/penaltySync';
 
 // ============================================================
 // ARMS — Automated Reminder Runner
@@ -39,9 +41,18 @@ export async function GET(req: NextRequest) {
     }
 
     try {
-        const today = new Date();
-        const todayDay = today.getDate(); // day of month (1-31)
+        const today = getNairobiNow();
+        const todayDay = today.getUTCDate(); // day of month in Nairobi EAT (1-31)
+        const currentMonth = localMonthStr(today);
         const results: { rule: string; sent: number; failed: number }[] = [];
+
+        // Auto-sync monthly 10% penalties every morning via scheduled cron (no manual clicking needed!)
+        let penaltySyncSummary: any = null;
+        try {
+            penaltySyncSummary = await syncPenaltiesForMonth({ targetMonth: currentMonth });
+        } catch (pErr: any) {
+            penaltySyncSummary = { error: pErr?.message || 'Penalty auto-sync warning' };
+        }
 
         // 1. Get SMS config
         const { data: settingsData } = await supabase.from('arms_settings').select('setting_key, setting_value');
@@ -70,7 +81,6 @@ export async function GET(req: NextRequest) {
             .gt('balance', 0);
 
         // 4. Get billing due dates (for before_due / on_due / after_due triggers)
-        const currentMonth = today.toISOString().slice(0, 7);
         const { data: bills } = await supabase
             .from('arms_billing')
             .select('*, arms_tenants(tenant_name, phone, arms_units(unit_name), arms_locations(location_name))')
@@ -174,7 +184,7 @@ export async function GET(req: NextRequest) {
             results.push({ rule: rule.rule_name, sent, failed });
         }
 
-        return NextResponse.json({ success: true, date: today.toISOString(), results });
+        return NextResponse.json({ success: true, date: today.toISOString(), penaltySyncSummary, results });
     } catch (error: any) {
         console.error('Reminder runner error:', error.message);
         return NextResponse.json({ success: false, error: error.message }, { status: 500 });

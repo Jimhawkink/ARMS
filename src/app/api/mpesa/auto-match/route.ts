@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from '@/lib/supabase';
+import { getNairobiNow, localMonthStr, parseSafaricomTransTimeToIso } from '@/lib/penaltyAudit';
+import { syncPenaltiesForMonth } from '@/lib/penaltySync';
 
 export const dynamic = 'force-dynamic';
 
@@ -76,7 +78,9 @@ export async function POST(request: NextRequest) {
                 }
             }
 
-            // Record payment
+            const actualPaymentIso = parseSafaricomTransTimeToIso(txn.trans_time) || new Date().toISOString();
+
+            // Record payment using true M-Pesa transaction timestamp
             const { data: payment } = await supabase.from('arms_payments').insert([{
                 tenant_id: tenant.tenant_id,
                 billing_id: allocs.length > 0 ? allocs[0].id : null,
@@ -87,7 +91,7 @@ export async function POST(request: NextRequest) {
                 mpesa_phone: phone,
                 recorded_by: 'M-Pesa Re-Match',
                 notes: `Re-matched M-Pesa: ${txn.first_name || ''} ${txn.last_name || ''}`,
-                payment_date: new Date().toISOString()
+                payment_date: actualPaymentIso
             }]).select().single();
 
             if (payment) {
@@ -113,6 +117,12 @@ export async function POST(request: NextRequest) {
                     matched: true, tenant_id: tenant.tenant_id, payment_id: payment.payment_id,
                     matched_at: new Date().toISOString()
                 }).eq('id', txn.id);
+
+                // Auto-reconcile any wrongful penalties if this M-Pesa receipt arrived on/before the 5th
+                await syncPenaltiesForMonth({
+                    targetMonth: localMonthStr(getNairobiNow()),
+                    tenantId: tenant.tenant_id,
+                }).catch(() => {});
 
                 matchedCount++;
             }

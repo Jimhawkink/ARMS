@@ -5,6 +5,8 @@
 // ═══════════════════════════════════════════════════════════════
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin as supabase, getTenantMonthlyRentForMonth } from "@/lib/supabase";
+import { getNairobiNow, getPaymentTimestampMs, localMonthStr } from "@/lib/penaltyAudit";
+import { syncPenaltiesForMonth } from "@/lib/penaltySync";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +34,7 @@ export async function POST(req: NextRequest) {
             recorded_by,
             notes,
             location_id,
+            payment_date,
         } = body;
 
         const tenantId = Number(tenant_id);
@@ -52,8 +55,8 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
         }
 
-        const now = new Date();
-        const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+        const now = getNairobiNow();
+        const currentMonth = localMonthStr(now);
         const moveInDate = tenant.billing_start_month || tenant.move_in_date || tenant.created_at?.slice(0, 10);
         const earliestMonth = moveInDate ? moveInDate.slice(0, 7) : currentMonth;
 
@@ -68,7 +71,7 @@ export async function POST(req: NextRequest) {
         let autoBalanceIncrease = 0;
 
         let [sy, sm] = earliestMonth.split("-").map(Number);
-        const [ey, em] = [now.getFullYear(), now.getMonth() + 1];
+        const [ey, em] = [now.getUTCFullYear(), now.getUTCMonth() + 1];
 
         while (sy < ey || (sy === ey && sm <= em)) {
             const curM = `${sy}-${String(sm).padStart(2, "0")}`;
@@ -140,6 +143,9 @@ export async function POST(req: NextRequest) {
             remaining = Math.round((remaining - alloc) * 100) / 100;
         }
 
+        const parsedPayMs = payment_date ? getPaymentTimestampMs(payment_date) : 0;
+        const resolvedPaymentDate = parsedPayMs > 0 ? new Date(parsedPayMs).toISOString() : new Date().toISOString();
+
         // 4. Insert Payment Record
         const { data: paymentRecord, error: payErr } = await supabase
             .from("arms_payments")
@@ -154,7 +160,7 @@ export async function POST(req: NextRequest) {
                 reference_no: reference_no || null,
                 recorded_by: recorded_by || "Admin",
                 notes: notes || null,
-                payment_date: new Date().toISOString(),
+                payment_date: resolvedPaymentDate,
                 created_at: new Date().toISOString(),
             }])
             .select()
@@ -220,6 +226,9 @@ export async function POST(req: NextRequest) {
                     .in("penalty_id", pensToClear);
             }
         }
+
+        // Reconcile penalties cleanly if payment was dated on or before the 5th cutoff
+        await syncPenaltiesForMonth({ targetMonth: currentMonth, tenantId }).catch(() => {});
 
         return NextResponse.json({
             success: true,

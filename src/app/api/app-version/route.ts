@@ -6,8 +6,8 @@ import { NextResponse } from 'next/server';
 // being forced to download an APK every time. Features update silently.
 // ============================================================
 
-const LATEST_VERSION = 'v5.5';
-const MIN_VERSION    = 'v1.0'; // Fail-open: All installed versions continue seamlessly
+const LATEST_VERSION = 'v5.6';
+const MIN_VERSION    = 'v1.0'; // Fail-open: All installed versions continue seamlessly while OTA updates roll out
 const DOWNLOAD_URL   = 'https://arms-opal.vercel.app/api/dl';
 const QR_PRINT_URL   = 'https://arms-opal.vercel.app/qr-print';
 

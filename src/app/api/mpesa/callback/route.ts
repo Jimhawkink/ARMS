@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from '@/lib/supabase';
 import { validateMpesaSource } from '@/lib/security';
+import { parseSafaricomTransTimeToIso } from '@/lib/penaltyAudit';
 
 export const dynamic = 'force-dynamic';
 
@@ -117,7 +118,7 @@ export async function POST(request: NextRequest) {
                     mpesa_phone: phone,
                     recorded_by: 'M-Pesa Auto',
                     notes: `Auto-posted from M-Pesa C2B: ${FirstName || ''} ${LastName || ''} Ref: ${BillRefNumber || ''}`,
-                    payment_date: new Date().toISOString()
+                    payment_date: parseSafaricomTransTimeToIso(TransTime) || new Date().toISOString()
                 }]).select().single();
 
                 if (!payError && payment) {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from '@/lib/supabase';
 import { validateMpesaSource } from '@/lib/security';
+import { getNairobiNow, localMonthStr, parseSafaricomTransTimeToIso } from '@/lib/penaltyAudit';
 
 export const dynamic = 'force-dynamic';
 
@@ -193,7 +194,7 @@ export async function POST(request: NextRequest) {
 
                     // If still remaining after real bills, create/update current month billing record
                     if (remaining > 0) {
-                        const currentMonth = new Date().toISOString().slice(0, 7); // YYYY-MM
+                        const currentMonth = localMonthStr(getNairobiNow()); // YYYY-MM in Nairobi EAT
                         const monthlyRent = tenant.monthly_rent || 0;
 
                         // Check if a billing record exists for current month
@@ -250,7 +251,7 @@ export async function POST(request: NextRequest) {
                         reference_no: checkoutRequestId,
                         recorded_by: 'M-Pesa STK Auto',
                         notes: `Auto-posted from M-Pesa STK Push. Receipt: ${mpesaCode}. Payer: ${payerName} (${payerPhone}). Ref: ${checkoutRequestId}`,
-                        payment_date: new Date().toISOString()
+                        payment_date: parseSafaricomTransTimeToIso(transactionDate) || new Date().toISOString()
                     }]).select().single();
 
                     if (!payError && payment) {
