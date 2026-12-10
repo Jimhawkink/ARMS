@@ -24,6 +24,7 @@ import * as Crypto from 'expo-crypto';
 import { setupNotifications, pushNotification } from './src/lib/notifications';
 import messaging from '@react-native-firebase/messaging';
 import { APP_VERSION } from './src/lib/version';
+import { syncSilentOtaUpdate } from './src/lib/silentUpdates';
 
 class ErrorBoundary extends Component<{ children: React.ReactNode }, { hasError: boolean; error: string; stack: string }> {
     constructor(props: any) {
@@ -807,6 +808,7 @@ function AppInner() {
         const sub = AppState.addEventListener('change', state => {
             if (state === 'active') {
                 performVersionCheck();
+                syncSilentOtaUpdate({ applyImmediately: false });
             }
         });
         const periodicTimer = setInterval(() => {
@@ -822,6 +824,7 @@ function AppInner() {
     const initApp = async () => {
         try {
             await setupNotifications();
+            await syncSilentOtaUpdate({ applyImmediately: true, timeoutMs: 3200 });
 
             // Version check
             try {

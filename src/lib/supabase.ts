@@ -316,29 +316,15 @@ export interface TenantPenaltyInfo {
 }
 
 export async function getTenantActivePenalties(tenantId: number): Promise<TenantPenaltyInfo> {
+    // 1. Authoritative server endpoint first (runs pre-6th cutoff reconciliation & auto-cleans stale rows)
     try {
-        // Query Supabase directly first (authoritative, real-time)
-        const { data: pens, error } = await supabase
-            .from('arms_penalties')
-            .select('amount, penalty_date')
-            .eq('tenant_id', tenantId)
-            .eq('status', 'Active');
-        
-        if (!error && pens && pens.length > 0) {
-            const total = pens.reduce((s: number, p: any) => s + (Number(p.amount) || 0), 0);
-            return {
-                totalPenalty: total,
-                penaltyDays: pens.length,
-                penaltyDates: pens.map((p: any) => p.penalty_date),
-                rateLabel: '10% Flat',
-            };
-        }
-    } catch (dbErr: any) {
-        console.log('[ARMS APK] getTenantActivePenalties direct DB error:', dbErr.message);
-    }
-
-    try {
-        const res = await fetch(`https://arms-opal.vercel.app/api/penalties?tenantId=${tenantId}`);
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+        const res = await fetch(`https://arms-opal.vercel.app/api/penalties?tenantId=${tenantId}`, {
+            signal: controller?.signal,
+            headers: { 'Cache-Control': 'no-cache' },
+        });
+        if (timer) clearTimeout(timer);
         if (res.ok) {
             const data = await res.json();
             return {
@@ -349,7 +335,28 @@ export async function getTenantActivePenalties(tenantId: number): Promise<Tenant
             };
         }
     } catch (e: any) {
-        console.log('[ARMS APK] getTenantActivePenalties API error:', e.message);
+        console.log('[ARMS APK] getTenantActivePenalties API error, falling back to DB:', e?.message || e);
+    }
+
+    // 2. Offline / timeout fallback: read cached DB state directly
+    try {
+        const { data: pens, error } = await supabase
+            .from('arms_penalties')
+            .select('amount, penalty_date')
+            .eq('tenant_id', tenantId)
+            .eq('status', 'Active');
+
+        if (!error && pens && pens.length > 0) {
+            const total = pens.reduce((s: number, p: any) => s + (Number(p.amount) || 0), 0);
+            return {
+                totalPenalty: total,
+                penaltyDays: pens.length,
+                penaltyDates: pens.map((p: any) => p.penalty_date),
+                rateLabel: '10% Flat',
+            };
+        }
+    } catch (dbErr: any) {
+        console.log('[ARMS APK] getTenantActivePenalties direct DB error:', dbErr?.message || dbErr);
     }
 
     return { totalPenalty: 0, penaltyDays: 0, penaltyDates: [], rateLabel: '10% Flat' };

@@ -1,2 +1,2 @@
-// Single source of truth for APK version
-export const APP_VERSION = 'v5.5';
+// Single source of truth for app / OTA JS bundle version
+export const APP_VERSION = 'v5.6';
