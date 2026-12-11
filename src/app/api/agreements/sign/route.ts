@@ -29,20 +29,20 @@ export async function GET(req: NextRequest) {
             const tenantIds = Array.from(new Set(agreements.map((a: any) => a.tenant_id)));
             const { data: tenants } = await supabase
                 .from('arms_tenants')
-                .select('tenant_id, tenant_name, phone')
+                .select('tenant_id, tenant_name, phone, id_number, move_in_date')
                 .in('tenant_id', tenantIds);
 
             const tenantMap: Record<number, any> = {};
             (tenants || []).forEach((t: any) => { tenantMap[t.tenant_id] = t; });
 
-            // Merge — FIX: was (t.tenant_name || a.unit_name) ? `Tenant #${id}` : 'Unknown'
-            // operator precedence caused it to always return Tenant #ID when unit_name was set
             const merged = agreements.map((a: any) => {
                 const t = tenantMap[a.tenant_id] || {};
                 return {
                     ...a,
                     tenant_name:   t.tenant_name   || `Tenant #${a.tenant_id}`,
                     phone:         t.phone          || '',
+                    id_number:     t.id_number      || '',
+                    move_in_date:  t.move_in_date   || null,
                     unit_name:     a.unit_name      || '—',
                     location_name: a.location_name  || '—',
                 };

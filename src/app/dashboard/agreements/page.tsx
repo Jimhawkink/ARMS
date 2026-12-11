@@ -2,6 +2,12 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import toast from 'react-hot-toast';
+import { getSettings, getTenants } from '@/lib/supabase';
+import type { OrgProfileMeta } from '@/lib/exportTenantsExcel';
+import {
+    openAgreementPdfPrintWindow,
+    type PrintableAgreementTemplate,
+} from '@/lib/exportAgreementPDF';
 
 interface AgreementTemplate {
     template_id: number;
@@ -19,6 +25,8 @@ interface TenantAgreement {
     agreement_id: number;
     tenant_id: number;
     tenant_name: string;
+    phone?: string;
+    id_number?: string;
     unit_name: string;
     location_name: string;
     lease_start_date: string | null;
@@ -28,6 +36,7 @@ interface TenantAgreement {
     accepted: boolean;
     signed_at: string | null;
     signature_text: string | null;
+    agreement_snapshot?: Partial<PrintableAgreementTemplate> | null;
     issued_by: string;
     issued_at: string;
     created_at: string;
@@ -91,6 +100,18 @@ export default function AgreementsPage() {
     const [sigPreview, setSigPreview] = useState<string | null>(null);
     const [search, setSearch] = useState('');
     const [filterStatus, setFilterStatus] = useState<'all' | 'signed' | 'pending'>('all');
+    const [orgProfile, setOrgProfile] = useState<OrgProfileMeta>({});
+    const [tenantsList, setTenantsList] = useState<any[]>([]);
+    const [printModalOpen, setPrintModalOpen] = useState(false);
+    const [tenantPickSearch, setTenantPickSearch] = useState('');
+    const [selectedTenantId, setSelectedTenantId] = useState<number | null>(null);
+    const [tenantPrintForm, setTenantPrintForm] = useState({
+        lease_start_date: '',
+        lease_end_date: '',
+        monthly_rent: '',
+        deposit_amount: '',
+    });
+    const [issuingAndPrinting, setIssuingAndPrinting] = useState(false);
     const fileRef = useRef<HTMLInputElement>(null);
 
     // Template form state
@@ -105,10 +126,24 @@ export default function AgreementsPage() {
     const loadData = useCallback(async () => {
         setLoading(true);
         try {
-            const [tmplRes, agmtRes] = await Promise.all([
+            const [tmplRes, agmtRes, settingsRows, allTenants] = await Promise.all([
                 fetch('/api/agreements/template'),
                 fetch('/api/agreements/sign?all=1'),   // FIX: was missing ?all=1
+                getSettings().catch(() => []),
+                getTenants().catch(() => []),
             ]);
+            const settingsMap: Record<string, string> = {};
+            (settingsRows || []).forEach((row: any) => {
+                if (row?.setting_key) settingsMap[row.setting_key] = row.setting_value || '';
+            });
+            setOrgProfile({
+                companyName: settingsMap.company_name || undefined,
+                phone: settingsMap.company_phone || undefined,
+                email: settingsMap.company_email || undefined,
+                address: settingsMap.company_address || undefined,
+                logoUrl: settingsMap.company_logo_url || undefined,
+            });
+            setTenantsList((allTenants || []).filter((t: any) => t.status === 'Active'));
             if (tmplRes.ok) {
                 const d = await tmplRes.json();
                 // FIX: API returns { templates: [] } array — pick first active one
@@ -132,6 +167,8 @@ export default function AgreementsPage() {
                 const normalized = raw.map((a: any) => ({
                     ...a,
                     tenant_name:   a.arms_tenants?.tenant_name || a.tenant_name || 'Unknown',
+                    phone:         a.arms_tenants?.phone || a.phone || '',
+                    id_number:     a.arms_tenants?.id_number || a.id_number || '',
                     unit_name:     a.arms_tenants?.arms_units?.unit_name || a.unit_name || '—',
                     location_name: a.arms_tenants?.arms_locations?.location_name || a.location_name || '—',
                 }));
@@ -194,9 +231,279 @@ export default function AgreementsPage() {
     const signedCount = agreements.filter(a => a.accepted).length;
     const pendingCount = agreements.filter(a => !a.accepted).length;
 
+    const getEffectiveTemplate = (): PrintableAgreementTemplate => ({
+        title: tForm.title || template?.title || 'ARMS Residential Tenancy Agreement',
+        content: tForm.content || template?.content || DEFAULT_CONTENT,
+        admin_name: tForm.admin_name || template?.admin_name || '',
+        admin_title: tForm.admin_title || template?.admin_title || 'Property Manager',
+        admin_signature_url: sigPreview || template?.admin_signature_url || null,
+        version: tForm.version || template?.version || 'v1.0',
+    });
+
+    const handlePrintBlankA4 = (autoPrint = true) => {
+        const ok = openAgreementPdfPrintWindow({
+            mode: 'blank',
+            template: getEffectiveTemplate(),
+            orgProfile,
+            autoPrint,
+        });
+        if (!ok) {
+            toast.error('Please allow pop-ups in your browser to open the printable A4 PDF.');
+        }
+    };
+
+    const handlePrintExistingAgreement = (a: TenantAgreement, autoPrint = true) => {
+        const baseTmpl = getEffectiveTemplate();
+        const snap = a.agreement_snapshot || {};
+        const ok = openAgreementPdfPrintWindow({
+            mode: 'prefilled',
+            template: {
+                ...baseTmpl,
+                title: snap.title || baseTmpl.title,
+                content: snap.content || baseTmpl.content,
+                admin_name: snap.admin_name || baseTmpl.admin_name,
+                admin_title: snap.admin_title || baseTmpl.admin_title,
+                admin_signature_url: snap.admin_signature_url || baseTmpl.admin_signature_url,
+                version: snap.version || baseTmpl.version,
+            },
+            tenantData: {
+                agreementId: a.agreement_id,
+                tenantId: a.tenant_id,
+                tenantName: a.tenant_name,
+                idNumber: a.id_number,
+                phone: a.phone,
+                unitName: a.unit_name,
+                locationName: a.location_name,
+                leaseStartDate: a.lease_start_date,
+                leaseEndDate: a.lease_end_date,
+                monthlyRent: a.monthly_rent,
+                depositAmount: a.deposit_amount,
+                accepted: a.accepted,
+                signedAt: a.signed_at,
+                signatureText: a.signature_text,
+            },
+            orgProfile,
+            autoPrint,
+        });
+        if (!ok) {
+            toast.error('Please allow pop-ups in your browser to open the printable A4 PDF.');
+        }
+    };
+
+    const openTenantPrintModal = () => {
+        setTenantPickSearch('');
+        if (!selectedTenantId && tenantsList.length > 0) {
+            const first = tenantsList[0];
+            setSelectedTenantId(first.tenant_id);
+            setTenantPrintForm({
+                lease_start_date: first.move_in_date ? String(first.move_in_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
+                lease_end_date: '',
+                monthly_rent: String(first.monthly_rent || ''),
+                deposit_amount: String(first.deposit_paid || first.monthly_rent || ''),
+            });
+        }
+        setPrintModalOpen(true);
+    };
+
+    const handleSelectTenantForPrint = (t: any) => {
+        setSelectedTenantId(t.tenant_id);
+        setTenantPrintForm({
+            lease_start_date: t.move_in_date ? String(t.move_in_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
+            lease_end_date: '',
+            monthly_rent: String(t.monthly_rent || ''),
+            deposit_amount: String(t.deposit_paid || t.monthly_rent || ''),
+        });
+    };
+
+    const selectedTenantObj = tenantsList.find(t => t.tenant_id === selectedTenantId) || null;
+
+    const handlePrintSelectedTenant = async (alsoIssue: boolean) => {
+        if (!selectedTenantObj) {
+            toast.error('Select a tenant first');
+            return;
+        }
+        const rentNum = parseFloat(tenantPrintForm.monthly_rent) || Number(selectedTenantObj.monthly_rent) || 0;
+        const depNum = parseFloat(tenantPrintForm.deposit_amount) || 0;
+        const unitName = selectedTenantObj.arms_units?.unit_name || '—';
+        const locationName = selectedTenantObj.arms_locations?.location_name || '—';
+
+        let issuedId: number | undefined;
+        if (alsoIssue) {
+            setIssuingAndPrinting(true);
+            try {
+                const effTmpl = getEffectiveTemplate();
+                const res = await fetch('/api/agreements/sign', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        tenant_id: selectedTenantObj.tenant_id,
+                        template_id: template?.template_id || null,
+                        location_id: selectedTenantObj.location_id || null,
+                        unit_name: unitName,
+                        lease_start_date: tenantPrintForm.lease_start_date || null,
+                        lease_end_date: tenantPrintForm.lease_end_date || null,
+                        monthly_rent: rentNum,
+                        deposit_amount: depNum,
+                        issued_by: effTmpl.admin_name || 'Admin',
+                        agreement_snapshot: effTmpl,
+                    }),
+                });
+                const d = await res.json();
+                if (!res.ok) throw new Error(d.error || 'Failed to issue agreement');
+                issuedId = d.agreement?.agreement_id;
+                toast.success(`Issued agreement to ${selectedTenantObj.tenant_name}`);
+                loadData();
+            } catch (e: any) {
+                toast.error(e.message || 'Issue failed');
+                setIssuingAndPrinting(false);
+                return;
+            }
+            setIssuingAndPrinting(false);
+        }
+
+        const ok = openAgreementPdfPrintWindow({
+            mode: 'prefilled',
+            template: getEffectiveTemplate(),
+            tenantData: {
+                agreementId: issuedId,
+                tenantId: selectedTenantObj.tenant_id,
+                tenantName: selectedTenantObj.tenant_name,
+                idNumber: selectedTenantObj.id_number || '',
+                phone: selectedTenantObj.phone || '',
+                unitName,
+                locationName,
+                leaseStartDate: tenantPrintForm.lease_start_date || null,
+                leaseEndDate: tenantPrintForm.lease_end_date || null,
+                monthlyRent: rentNum,
+                depositAmount: depNum,
+            },
+            orgProfile,
+            autoPrint: true,
+        });
+        if (!ok) {
+            toast.error('Please allow pop-ups in your browser to open the printable A4 PDF.');
+        } else {
+            setPrintModalOpen(false);
+        }
+    };
+
+    const renderTenantPrintModal = () => {
+        if (!printModalOpen) return null;
+        const filteredPickTenants = tenantsList.filter(t => {
+            const q = tenantPickSearch.trim().toLowerCase();
+            if (!q) return true;
+            return (
+                (t.tenant_name || '').toLowerCase().includes(q) ||
+                (t.arms_units?.unit_name || '').toLowerCase().includes(q) ||
+                (t.arms_locations?.location_name || '').toLowerCase().includes(q) ||
+                (t.phone || '').includes(q)
+            );
+        });
+
+        return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-sm p-4">
+                <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+                    <div className="px-6 py-4 bg-gradient-to-r from-indigo-600 to-emerald-600 text-white flex items-center justify-between">
+                        <div>
+                            <h3 className="font-extrabold text-base">🖨️ Print / Save Signable A4 Agreement PDF</h3>
+                            <p className="text-xs text-indigo-100 mt-0.5">Select any tenant to prefill their details cleanly with ink signature lines</p>
+                        </div>
+                        <button onClick={() => setPrintModalOpen(false)} className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center text-white font-bold">✕</button>
+                    </div>
+
+                    <div className="p-5 overflow-y-auto space-y-4">
+                        <div>
+                            <label className="text-xs font-extrabold text-slate-600 uppercase tracking-wider block mb-1.5">Search &amp; Pick Tenant ({tenantsList.length} active)</label>
+                            <input
+                                value={tenantPickSearch}
+                                onChange={e => setTenantPickSearch(e.target.value)}
+                                placeholder="Search tenant name, room number, estate, or phone…"
+                                className="input-field w-full mb-2 text-sm"
+                            />
+                            <div className="max-h-44 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
+                                {filteredPickTenants.slice(0, 60).map(t => {
+                                    const active = t.tenant_id === selectedTenantId;
+                                    return (
+                                        <button
+                                            key={t.tenant_id}
+                                            type="button"
+                                            onClick={() => handleSelectTenantForPrint(t)}
+                                            className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-2 transition ${active ? 'bg-indigo-50 border-l-4 border-indigo-600' : 'hover:bg-slate-50'}`}
+                                        >
+                                            <div className="min-w-0">
+                                                <p className="text-sm font-bold text-slate-900 truncate">{t.tenant_name}</p>
+                                                <p className="text-[11px] text-slate-500">{t.arms_units?.unit_name || '—'} · {t.arms_locations?.location_name || '—'} · {t.phone || 'No phone'}</p>
+                                            </div>
+                                            <span className="text-xs font-extrabold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full flex-shrink-0">
+                                                KES {(t.monthly_rent || 0).toLocaleString()}
+                                            </span>
+                                        </button>
+                                    );
+                                })}
+                                {filteredPickTenants.length === 0 && (
+                                    <p className="text-center text-xs text-slate-400 py-5">No matching active tenants</p>
+                                )}
+                            </div>
+                        </div>
+
+                        {selectedTenantObj && (
+                            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="text-[11px] font-bold text-slate-600 block mb-1">Lease Start Date</label>
+                                    <input type="date" value={tenantPrintForm.lease_start_date}
+                                        onChange={e => setTenantPrintForm(p => ({ ...p, lease_start_date: e.target.value }))}
+                                        className="input-field w-full text-sm" />
+                                </div>
+                                <div>
+                                    <label className="text-[11px] font-bold text-slate-600 block mb-1">Fixed End Date (optional)</label>
+                                    <input type="date" value={tenantPrintForm.lease_end_date}
+                                        onChange={e => setTenantPrintForm(p => ({ ...p, lease_end_date: e.target.value }))}
+                                        className="input-field w-full text-sm" />
+                                </div>
+                                <div>
+                                    <label className="text-[11px] font-bold text-slate-600 block mb-1">Monthly Rent (KES)</label>
+                                    <input type="number" value={tenantPrintForm.monthly_rent}
+                                        onChange={e => setTenantPrintForm(p => ({ ...p, monthly_rent: e.target.value }))}
+                                        className="input-field w-full text-sm" />
+                                </div>
+                                <div>
+                                    <label className="text-[11px] font-bold text-slate-600 block mb-1">Security Deposit (KES)</label>
+                                    <input type="number" value={tenantPrintForm.deposit_amount}
+                                        onChange={e => setTenantPrintForm(p => ({ ...p, deposit_amount: e.target.value }))}
+                                        className="input-field w-full text-sm" />
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between flex-wrap gap-2">
+                        <button type="button" onClick={() => { setPrintModalOpen(false); handlePrintBlankA4(true); }}
+                            className="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-300 text-slate-700 bg-white hover:bg-slate-100 transition">
+                            📄 Print Blank Form Instead
+                        </button>
+                        <div className="flex gap-2">
+                            <button type="button" disabled={!selectedTenantObj || issuingAndPrinting}
+                                onClick={() => handlePrintSelectedTenant(false)}
+                                className="px-4 py-2 rounded-xl text-xs font-bold border border-indigo-200 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition disabled:opacity-50">
+                                🖨️ Print / Save A4 PDF
+                            </button>
+                            <button type="button" disabled={!selectedTenantObj || issuingAndPrinting}
+                                onClick={() => handlePrintSelectedTenant(true)}
+                                className="px-4 py-2 rounded-xl text-xs font-bold text-white shadow hover:opacity-90 transition disabled:opacity-50"
+                                style={{ background: 'linear-gradient(135deg,#2563eb,#059669)' }}>
+                                {issuingAndPrinting ? '⏳ Saving…' : '✅ Issue & Print A4 PDF'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
     // ── DASHBOARD VIEW ──
     if (view === 'dashboard') return (
         <div className="animate-fadeIn space-y-6 p-6 bg-gray-50 min-h-full">
+            {renderTenantPrintModal()}
 
             {/* Header */}
             <div className="flex items-center justify-between flex-wrap gap-3">
@@ -204,12 +511,20 @@ export default function AgreementsPage() {
                     <h1 className="text-2xl font-extrabold text-gray-900 flex items-center gap-2">
                         📋 Tenancy Agreements
                     </h1>
-                    <p className="text-sm text-gray-500 mt-1">Digital lease management · Legally traceable signatures</p>
+                    <p className="text-sm text-gray-500 mt-1">Digital lease management · Print-ready A4 signable hardcopies</p>
                 </div>
                 <div className="flex gap-2 flex-wrap">
+                    <button onClick={() => handlePrintBlankA4(true)}
+                        className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold border border-emerald-200 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 transition">
+                        🖨️ Print Blank A4 PDF
+                    </button>
+                    <button onClick={openTenantPrintModal}
+                        className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold border border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100 transition">
+                        📄 Print for Tenant (A4)
+                    </button>
                     <button onClick={() => setView('agreements')}
                         className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold border border-indigo-200 text-indigo-600 bg-indigo-50 hover:bg-indigo-100 transition">
-                        📄 View All Agreements
+                        📋 View All Agreements
                     </button>
                     <button onClick={() => setView('editor')}
                         className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-white shadow-md hover:opacity-90 transition"
@@ -265,7 +580,11 @@ export default function AgreementsPage() {
                                     )}
                                 </div>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <button onClick={() => handlePrintBlankA4(true)}
+                                    className="px-3 py-2 rounded-xl text-xs font-bold border border-emerald-200 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 transition">
+                                    🖨️ A4 Hardcopy PDF
+                                </button>
                                 {template && (
                                     <button onClick={() => setView('preview')}
                                         className="px-3 py-2 rounded-xl text-xs font-bold border border-gray-200 text-gray-600 hover:bg-gray-50 transition">
@@ -339,13 +658,19 @@ export default function AgreementsPage() {
                                         <p className="text-sm font-bold text-gray-800 truncate">{a.tenant_name}</p>
                                         <p className="text-[11px] text-gray-400">{a.unit_name} · {a.location_name}</p>
                                     </div>
-                                    <div className="text-right flex-shrink-0">
-                                        <p className={`text-xs font-extrabold ${a.accepted ? 'text-green-600' : 'text-amber-600'}`}>
-                                            {a.accepted ? '✓ Signed' : 'Pending'}
-                                        </p>
-                                        <p className="text-[11px] text-gray-400 mt-0.5">
-                                            {a.accepted ? fmtDate(a.signed_at) : `Issued ${fmtDate(a.created_at)}`}
-                                        </p>
+                                    <div className="flex items-center gap-3 flex-shrink-0">
+                                        <div className="text-right">
+                                            <p className={`text-xs font-extrabold ${a.accepted ? 'text-green-600' : 'text-amber-600'}`}>
+                                                {a.accepted ? '✓ Signed' : 'Pending'}
+                                            </p>
+                                            <p className="text-[11px] text-gray-400 mt-0.5">
+                                                {a.accepted ? fmtDate(a.signed_at) : `Issued ${fmtDate(a.created_at)}`}
+                                            </p>
+                                        </div>
+                                        <button onClick={() => handlePrintExistingAgreement(a, true)}
+                                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border border-slate-200 text-slate-700 bg-slate-50 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 transition">
+                                            🖨️ PDF
+                                        </button>
                                     </div>
                                 </div>
                             ))}
@@ -371,7 +696,11 @@ export default function AgreementsPage() {
                         <p className="text-xs text-gray-400">Changes apply to all future agreements</p>
                     </div>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex gap-2 flex-wrap">
+                    <button onClick={() => handlePrintBlankA4(true)}
+                        className="px-4 py-2 rounded-xl text-sm font-bold border border-emerald-200 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 transition">
+                        🖨️ Print Blank A4 PDF
+                    </button>
                     <button onClick={() => setView('preview')}
                         className="px-4 py-2 rounded-xl text-sm font-bold border border-gray-200 text-gray-600 hover:bg-gray-50 transition">
                         👁 Preview
@@ -466,7 +795,11 @@ export default function AgreementsPage() {
                             <p className="text-xs text-gray-400">Showing with sample data</p>
                         </div>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex gap-2 flex-wrap">
+                        <button onClick={() => handlePrintBlankA4(true)}
+                            className="px-4 py-2 rounded-xl text-sm font-bold border border-emerald-200 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 transition">
+                            🖨️ Print / Save Blank A4 PDF
+                        </button>
                         <button onClick={() => setView('editor')} className="px-4 py-2 rounded-xl text-sm font-bold border border-gray-200 text-gray-600 hover:bg-gray-50 transition">✏️ Back to Editor</button>
                         <button onClick={saveTemplate} disabled={saving}
                             className="px-5 py-2 rounded-xl text-sm font-bold text-white shadow hover:opacity-90 transition"
@@ -537,6 +870,7 @@ export default function AgreementsPage() {
     // ── AGREEMENTS LIST VIEW ──
     return (
         <div className="animate-fadeIn flex flex-col h-full bg-gray-50">
+            {renderTenantPrintModal()}
             {/* Header */}
             <div className="flex-shrink-0 px-6 py-4 bg-white border-b border-gray-100 flex items-center justify-between flex-wrap gap-3">
                 <div className="flex items-center gap-3">
@@ -546,7 +880,15 @@ export default function AgreementsPage() {
                         <p className="text-xs text-gray-400">{agreements.length} total · {signedCount} signed · {pendingCount} pending</p>
                     </div>
                 </div>
-                <div className="flex gap-2 items-center">
+                <div className="flex gap-2 items-center flex-wrap">
+                    <button onClick={() => handlePrintBlankA4(true)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold border border-emerald-200 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 transition">
+                        🖨️ Blank A4 PDF
+                    </button>
+                    <button onClick={openTenantPrintModal}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold border border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100 transition">
+                        📄 Print for Tenant
+                    </button>
                     <input value={search} onChange={e => setSearch(e.target.value)}
                         placeholder="Search tenant, unit, location…"
                         className="input-field text-sm w-56" />
@@ -588,9 +930,15 @@ export default function AgreementsPage() {
                                                     )}
                                                 </div>
                                             </div>
-                                            <span className={`flex-shrink-0 text-xs font-extrabold px-3 py-1 rounded-full ${a.accepted ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
-                                                {a.accepted ? '✓ SIGNED' : 'PENDING'}
-                                            </span>
+                                            <div className="flex items-center gap-2 flex-shrink-0">
+                                                <button onClick={() => handlePrintExistingAgreement(a, true)}
+                                                    className="px-3 py-1 rounded-full text-xs font-bold border border-indigo-200 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition">
+                                                    🖨️ Print / Save A4 PDF
+                                                </button>
+                                                <span className={`text-xs font-extrabold px-3 py-1 rounded-full ${a.accepted ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
+                                                    {a.accepted ? '✓ SIGNED' : 'PENDING'}
+                                                </span>
+                                            </div>
                                         </div>
                                         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3 pt-3 border-t border-gray-50">
                                             {[
