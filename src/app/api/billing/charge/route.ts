@@ -12,6 +12,7 @@ import {
     getEffectiveRent,
     isVacationMonth,
 } from "@/lib/supabase";
+import { getNairobiNow, localMonthStr } from "@/lib/penaltyAudit";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,7 @@ export async function POST(req: NextRequest) {
             description = "",
             mode = "add",
             targetBalance,
+            allocationStrategy,
         } = body;
 
         const tenantIdNum = Number(tenantId);
@@ -40,12 +42,17 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: "A non-zero adjustment amount is required." }, { status: 400 });
         }
 
-        const nowLocal = new Date();
-        const currentMonth = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, "0")}`;
-        // Adjustments default to current or requested historical month (never accidentally into far-future months on deduct)
+        const nowEat = getNairobiNow();
+        const currentMonth = localMonthStr(nowEat);
+        const nowIso = new Date().toISOString();
+        // Positive charges can target current/explicit month; deductions default to FIFO unless month_first requested
         const chargeMonth =
             month && month <= currentMonth ? month : amountNum > 0 && month ? month : currentMonth;
-        const cleanDesc = String(description || "").trim() || type || "Adjustment";
+        const cleanType = String(type || (amountNum < 0 ? "Credit" : "Balance Adjustment")).trim();
+        const cleanDesc = String(description || "").trim() || cleanType || "Adjustment";
+        const useMonthFirstOnDeduct =
+            allocationStrategy === "month_first" ||
+            (allocationStrategy !== "fifo" && Boolean(month && month < currentMonth && !hasExplicitTarget));
 
         // 1. Fetch full tenant profile
         const { data: tenant, error: tErr } = await supabase
@@ -79,7 +86,7 @@ export async function POST(req: NextRequest) {
 
         if (monthlyRent > 0) {
             let [sy, sm] = earliestMonth.split("-").map(Number);
-            const [ey, em] = [nowLocal.getFullYear(), nowLocal.getMonth() + 1];
+            const [ey, em] = [nowEat.getUTCFullYear(), nowEat.getUTCMonth() + 1];
 
             while (sy < ey || (sy === ey && sm <= em)) {
                 const curM = `${sy}-${String(sm).padStart(2, "0")}`;
@@ -99,8 +106,8 @@ export async function POST(req: NextRequest) {
                             balance: effectiveRent,
                             status: "Unpaid",
                             notes: tenant.is_on_vacation && isVacationMonth(curM) ? "Vacation half-rent" : null,
-                            created_at: new Date().toISOString(),
-                            updated_at: new Date().toISOString(),
+                            created_at: nowIso,
+                            updated_at: nowIso,
                         });
                     }
                 }
@@ -213,10 +220,12 @@ export async function POST(req: NextRequest) {
         }
 
         // 5. Apply positive or negative adjustment across bills cleanly
+        //    Track exact per-bill delta so revert & audit logs are 100% pesewa-accurate.
         let billId: number | undefined;
-        const noteTag = `[${type || "Charge"}: ${amountNum >= 0 ? "+" : ""}${amountNum} (${cleanDesc})]`;
+        const appliedSegments: Array<{ billingMonth: string; delta: number }> = [];
 
         if (amountNum > 0) {
+            const perBillTag = `[${cleanType}: +${amountNum} (${cleanDesc})]`;
             // Add charge to target chargeMonth bill (keep rent_amount untouched for 10% late fee integrity)
             const targetBill = bills.find((b) => b.billing_month === chargeMonth);
             if (targetBill) {
@@ -226,8 +235,9 @@ export async function POST(req: NextRequest) {
                 const prevBal = Math.max(0, Number(targetBill.balance || 0));
                 targetBill.balance = Math.round((prevBal + amountNum) * 100) / 100;
                 targetBill.status = targetBill.balance <= 0 ? "Paid" : prevPaid > 0 ? "Partial" : "Unpaid";
-                targetBill.notes = targetBill.notes ? `${targetBill.notes} | ${noteTag}` : noteTag;
+                targetBill.notes = targetBill.notes ? `${targetBill.notes} | ${perBillTag}` : perBillTag;
                 touchedBillIds.add(targetBillId);
+                appliedSegments.push({ billingMonth: targetBill.billing_month || chargeMonth, delta: amountNum });
             } else {
                 const { data: newBill, error: bInsErr } = await supabase
                     .from("arms_billing")
@@ -242,9 +252,9 @@ export async function POST(req: NextRequest) {
                         amount_paid: 0,
                         balance: amountNum,
                         status: "Unpaid",
-                        notes: noteTag,
-                        created_at: new Date().toISOString(),
-                        updated_at: new Date().toISOString(),
+                        notes: perBillTag,
+                        created_at: nowIso,
+                        updated_at: nowIso,
                     })
                     .select("*")
                     .single();
@@ -253,15 +263,21 @@ export async function POST(req: NextRequest) {
                 } else if (newBill) {
                     billId = newBill.billing_id;
                     bills.push(newBill);
+                    appliedSegments.push({ billingMonth: chargeMonth, delta: amountNum });
                 }
             }
         } else {
-            // Deduct/Credit across unpaid bills (target chargeMonth first if unpaid, then chronological FIFO)
+            // Deduct/Credit across unpaid bills: FIFO (oldest unpaid month first) unless explicit month_first requested
             let toDeduct = Math.abs(amountNum);
-            const orderedTargets = [
-                ...bills.filter((b) => b.billing_month === chargeMonth && (Number(b.balance) || 0) > 0),
-                ...bills.filter((b) => b.billing_month !== chargeMonth && (Number(b.balance) || 0) > 0),
-            ];
+            const unpaidSorted = [...bills]
+                .filter((b) => (Number(b.balance) || 0) > 0)
+                .sort((a, b) => String(a.billing_month || "").localeCompare(String(b.billing_month || "")));
+            const orderedTargets = useMonthFirstOnDeduct
+                ? [
+                      ...unpaidSorted.filter((b) => b.billing_month === chargeMonth),
+                      ...unpaidSorted.filter((b) => b.billing_month !== chargeMonth),
+                  ]
+                : unpaidSorted;
 
             for (const b of orderedTargets) {
                 if (toDeduct <= 0) break;
@@ -269,18 +285,30 @@ export async function POST(req: NextRequest) {
                 if (curBal <= 0) continue;
 
                 const reduce = Math.min(curBal, toDeduct);
+                if (reduce <= 0) continue;
+                const perBillTag = `[${cleanType}: -${reduce} (${cleanDesc})]`;
                 b.balance = Math.round((curBal - reduce) * 100) / 100;
                 const curPaid = Number(b.amount_paid || 0);
                 b.status = b.balance <= 0 ? "Paid" : curPaid > 0 ? "Partial" : "Unpaid";
-                b.notes = b.notes ? `${b.notes} | ${noteTag}` : noteTag;
+                b.notes = b.notes ? `${b.notes} | ${perBillTag}` : perBillTag;
                 touchedBillIds.add(b.billing_id);
                 if (!billId) billId = b.billing_id;
+                appliedSegments.push({ billingMonth: b.billing_month || chargeMonth, delta: -reduce });
                 toDeduct = Math.round((toDeduct - reduce) * 100) / 100;
             }
         }
 
+        const actualAppliedDelta = Math.round(appliedSegments.reduce((s, seg) => s + seg.delta, 0) * 100) / 100;
+        if (actualAppliedDelta === 0) {
+            return NextResponse.json(
+                {
+                    error: "No unpaid balance was available to deduct from. All monthly bills are already at KES 0.",
+                },
+                { status: 400 }
+            );
+        }
+
         // Persist all updated bill rows
-        const nowIso = new Date().toISOString();
         if (touchedBillIds.size > 0) {
             await Promise.all(
                 bills
@@ -305,10 +333,13 @@ export async function POST(req: NextRequest) {
             bills.reduce((s, b) => s + Math.max(0, Number(b.balance) || 0), 0) * 100
         ) / 100;
 
-        // Audit trail note on tenant row (preserving existing notes, adding month-scoped adjustment note)
-        const adjTag = `[ADJUSTMENT: ${amountNum} | ${type || "Charge"}: ${cleanDesc} | ${chargeMonth}]`;
+        // Audit trail note on tenant row — write one exact month-scoped [ADJUSTMENT: ...] tag per affected month
+        const newTags = appliedSegments.map((seg) => {
+            const signed = seg.delta >= 0 ? `+${seg.delta}` : `${seg.delta}`;
+            return `[ADJUSTMENT: ${signed} | ${cleanType}: ${cleanDesc} | ${seg.billingMonth}]`;
+        });
         const existingNotes = tenant.notes ? String(tenant.notes).trim() : "";
-        const updatedNotes = existingNotes ? `${existingNotes} ${adjTag}` : adjTag;
+        const updatedNotes = existingNotes ? `${existingNotes} ${newTags.join(" ")}` : newTags.join(" ");
 
         const { error: tUpErr } = await supabase
             .from("arms_tenants")
@@ -326,9 +357,10 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
             success: true,
             newBalance: trueNewBalance,
-            appliedDelta: amountNum,
+            appliedDelta: actualAppliedDelta,
+            affectedMonths: appliedSegments.map((s) => s.billingMonth),
             billId,
-            message: `Updated arrears (${amountNum >= 0 ? "+" : ""}KES ${amountNum.toLocaleString()}) for ${tenant.tenant_name}. New balance: KES ${trueNewBalance.toLocaleString()}`,
+            message: `Updated arrears (${actualAppliedDelta >= 0 ? "+" : ""}KES ${actualAppliedDelta.toLocaleString()}) for ${tenant.tenant_name}. New balance: KES ${trueNewBalance.toLocaleString()}`,
         });
     } catch (err: any) {
         console.error("[Billing Charge API] Error:", err.message);

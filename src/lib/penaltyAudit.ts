@@ -247,13 +247,38 @@ export function evaluatePenaltyEligibilityForTenant(opts: {
 
     const netPreCutoffRentPaid = Math.max(0, preCutoffGrossPaid - effectivePrePenDeduction);
 
-    // Capture true legacy pre-system Paid bills or admin balance deductions/credits cleanly
+    // Exclude post-cutoff non-payment admin deductions (Credit / Balance Adjustment / Water -X)
+    // so reducing a bill after the 5th grace deadline NEVER masquerades as pre-cutoff rent paid.
+    const getPostCutoffAdjustmentReduction = (b: any): number => {
+        const rentAmt = Math.max(0, Number(b.rent_amount) || 0);
+        const curBal = Math.max(0, Number(b.balance) || 0);
+        const amtPaid = Math.max(0, Number(b.amount_paid) || 0);
+        const unrecordedReduction = Math.max(0, Math.round((rentAmt - curBal - amtPaid) * 100) / 100);
+        if (unrecordedReduction <= 0) return 0;
+
+        const notesStr = String(b.notes || '');
+        const hasAdjCreditTag =
+            /\[[^:\]]+:\s*[+-]*-\d+/i.test(notesStr) || /Credit \/ Arrears Reduction/i.test(notesStr);
+        if (!hasAdjCreditTag) return 0;
+
+        if (b.updated_at) {
+            const updMs = getPaymentTimestampMs(b.updated_at);
+            if (updMs > 0 && updMs < graceCutoffMs) return 0;
+        }
+        return unrecordedReduction;
+    };
+
+    const targetBillPostCutoffAdj = targetBill ? getPostCutoffAdjustmentReduction(targetBill) : 0;
+
+    // Capture true legacy pre-system Paid bills or pre-cutoff admin credits cleanly
     const totalSettledBills = tBills.reduce((s: number, b: any) => {
-        const paidOrAdjusted = Math.max(
+        const postCutoffAdj = getPostCutoffAdjustmentReduction(b);
+        const rawBillSettled = Math.max(0, (Number(b.rent_amount) || 0) - (Number(b.balance) || 0));
+        const preCutoffOrCashSettled = Math.max(
             Number(b.amount_paid) || 0,
-            Math.max(0, (Number(b.rent_amount) || 0) - (Number(b.balance) || 0))
+            Math.max(0, rawBillSettled - postCutoffAdj)
         );
-        return s + paidOrAdjusted;
+        return s + preCutoffOrCashSettled;
     }, 0);
     const totalSettledAll = totalSettledBills + Math.max(0, -(Number(t.balance) || 0));
     const netRecordedRentPaid = Math.max(0, totalGrossPaymentsAll - priorPaidPenSum);
@@ -321,8 +346,8 @@ export function evaluatePenaltyEligibilityForTenant(opts: {
         }
     }
 
-    // If current month bill is already cleared and NO post-cutoff payments happened at all, it cannot be late.
-    if (targetBill && curBillBalance <= 1 && postCutoffPayments.length === 0) {
+    // If current month bill is already cleared and NO post-cutoff payments OR post-cutoff admin waivers happened, it cannot be late.
+    if (targetBill && curBillBalance <= 1 && postCutoffPayments.length === 0 && targetBillPostCutoffAdj <= 1) {
         unpaidAtGraceOnTarget = 0;
     }
 

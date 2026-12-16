@@ -1,5 +1,8 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { hashPassword, verifyPassword } from './password';
+import { getNairobiNow, localMonthStr as eatMonthStr, stripNonRentAdjustments } from './penaltyAudit';
+
+export { stripNonRentAdjustments };
 
 // ============================================
 // ARMS - SUPABASE CONFIGURATION
@@ -434,12 +437,15 @@ export interface TenantAdjustment {
 
 export function parseAdjustmentsFromNotes(notes?: string | null): TenantAdjustment[] {
     if (!notes || !notes.includes('[ADJUSTMENT:')) return [];
-    const regex = /\[ADJUSTMENT:\s*([+-]?\d+(?:\.\d+)?)\s*\|\s*([^|\]]+)(?:\s*\|\s*(\d{4}-\d{2}))?\]/gi;
+    const regex = /\[ADJUSTMENT:\s*([+-]*\d+(?:\.\d+)?)\s*\|\s*([^|\]]+)(?:\s*\|\s*(\d{4}-\d{2}))?\]/gi;
     const adjustments: TenantAdjustment[] = [];
     let match;
     while ((match = regex.exec(notes)) !== null) {
+        const normalizedNum = match[1].replace(/^\+-/, '-').replace(/^\+\+/, '+');
+        const amount = parseFloat(normalizedNum);
+        if (isNaN(amount)) continue;
         adjustments.push({
-            amount: parseFloat(match[1]),
+            amount,
             reason: match[2]?.trim() || 'Adjustment',
             month: match[3]?.trim() || undefined,
             rawTag: match[0],
@@ -448,8 +454,14 @@ export function parseAdjustmentsFromNotes(notes?: string | null): TenantAdjustme
     return adjustments;
 }
 
+/**
+ * Returns structural monthly rent for a tenant in `targetMonth`
+ * (base monthly rent plus active [COMRADES:] shared-room surcharges).
+ * One-off [ADJUSTMENT: ...] utility charges and balance credits NEVER alter nominal monthly rent.
+ */
 export function getTenantMonthlyRentForMonth(monthlyRent: number, notes: string | null | undefined, targetMonth: string): number {
-    const comrades = parseComradesFromNotes(notes);
+    const cleanNotes = stripNonRentAdjustments(notes);
+    const comrades = parseComradesFromNotes(cleanNotes);
     let effectiveRent = monthlyRent;
     if (comrades.length > 0) {
         const totalComradeSurcharge = comrades.reduce((s, c) => s + (c.amount || 0), 0);
@@ -459,14 +471,26 @@ export function getTenantMonthlyRentForMonth(monthlyRent: number, notes: string 
             .reduce((s, c) => s + (c.amount || 0), 0);
         effectiveRent = baseRent + activeAmt;
     }
-    // Also include one-off or recurring adjustments targeting this specific month
+    return effectiveRent;
+}
+
+/**
+ * Returns net ledger adjustment (+/-) scoped to `targetMonth` from [ADJUSTMENT: ...] tags
+ * for arrears balance calculation (without affecting monthly rent or 10% late penalties).
+ */
+export function getMonthAdjustmentDelta(
+    notes: string | null | undefined,
+    targetMonth: string,
+    fallbackMonth?: string
+): number {
     const adjustments = parseAdjustmentsFromNotes(notes);
+    let delta = 0;
     for (const adj of adjustments) {
-        if (!adj.month || adj.month === targetMonth) {
-            effectiveRent = Math.max(0, effectiveRent + adj.amount);
+        if (adj.month ? adj.month === targetMonth : fallbackMonth ? targetMonth === fallbackMonth : false) {
+            delta += adj.amount;
         }
     }
-    return effectiveRent;
+    return Math.round(delta * 100) / 100;
 }
 
 /**
@@ -570,12 +594,13 @@ export function isExemptFromMoveInPenalty(billMonth: string, moveInDate?: string
 export interface AddTenantChargeParams {
     tenantId: number;
     amount: number;
-    type: string;        // 'Water' | 'Electricity' | 'Garbage' | 'Repairs' | 'Roommate' | 'Balance Adjustment' | 'Other'
+    type: string;        // 'Water' | 'Electricity' | 'Garbage' | 'Repairs' | 'Roommate' | 'Balance Adjustment' | 'Credit' | 'Other'
     month?: string;      // 'YYYY-MM'
     description?: string;
     recordedBy?: string;
     mode?: 'add' | 'set';
     targetBalance?: number;
+    allocationStrategy?: 'fifo' | 'month_first';
 }
 
 export async function addTenantCharge({
@@ -587,7 +612,8 @@ export async function addTenantCharge({
     recordedBy = 'Admin',
     mode = 'add',
     targetBalance,
-}: AddTenantChargeParams): Promise<{ success: boolean; newBalance: number; billId?: number; message: string }> {
+    allocationStrategy,
+}: AddTenantChargeParams): Promise<{ success: boolean; newBalance: number; appliedDelta?: number; billId?: number; message: string }> {
     const hasTarget = mode === 'set' && targetBalance !== undefined && !isNaN(targetBalance);
     if (!tenantId || (!hasTarget && (!amount || isNaN(amount) || amount === 0))) {
         throw new Error('A valid tenant and non-zero amount are required.');
@@ -598,7 +624,7 @@ export async function addTenantCharge({
         const res = await fetch('/api/billing/charge', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tenantId, amount, type, month, description, recordedBy, mode, targetBalance }),
+            body: JSON.stringify({ tenantId, amount, type, month, description, recordedBy, mode, targetBalance, allocationStrategy }),
         });
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));
@@ -613,9 +639,11 @@ export async function addTenantCharge({
         return json;
     }
 
-    const chargeMonth = month || new Date().toISOString().slice(0, 7);
+    const nowEat = getNairobiNow();
+    const chargeMonth = month || eatMonthStr(nowEat);
     const cleanDesc = description.trim() || type;
-    const adjTag = `[ADJUSTMENT: ${amount} | ${type}: ${cleanDesc} | ${chargeMonth}]`;
+    const signedAmt = amount >= 0 ? `+${amount}` : `${amount}`;
+    const adjTag = `[ADJUSTMENT: ${signedAmt} | ${type}: ${cleanDesc} | ${chargeMonth}]`;
 
     // 1. Fetch current tenant using supabaseAdmin
     const { data: tenant, error: tErr } = await supabaseAdmin
@@ -717,24 +745,47 @@ export async function addTenantCharge({
     };
 }
 
-export async function removeTenantAdjustment(tenantId: number, rawTag: string): Promise<boolean> {
-    const { data: tenant, error: tErr } = await supabase
+export async function removeTenantAdjustment(
+    tenantId: number,
+    rawTag: string,
+    resyncPenalties = true
+): Promise<{ success: boolean; newBalance?: number; message?: string }> {
+    if (typeof window !== 'undefined') {
+        const res = await fetch('/api/adjustments', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'revert_adjustment', tenantId, rawTag, resyncPenalties }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.error) {
+            throw new Error(json.error || 'Failed to revert adjustment');
+        }
+        invalidateCache('unpaid');
+        invalidateCache('payments');
+        invalidateCache('tenants');
+        invalidateCache('billing');
+        invalidateCache('stats');
+        return json;
+    }
+
+    const { data: tenant, error: tErr } = await supabaseAdmin
         .from('arms_tenants')
         .select('tenant_id, balance, notes')
         .eq('tenant_id', tenantId)
         .single();
     if (tErr || !tenant) throw new Error(tErr?.message || 'Tenant not found');
 
-    const m = rawTag.match(/\[ADJUSTMENT:\s*([+-]?\d+(?:\.\d+)?)/i);
-    const adjAmount = m ? parseFloat(m[1]) : 0;
-    const newNotes = (tenant.notes || '').replace(rawTag, '').trim();
+    const m = rawTag.match(/\[ADJUSTMENT:\s*([+-]*\d+(?:\.\d+)?)/i);
+    const normalizedNum = m ? m[1].replace(/^\+-/, '-').replace(/^\+\+/, '+') : '0';
+    const adjAmount = parseFloat(normalizedNum) || 0;
+    const newNotes = (tenant.notes || '').replace(rawTag, '').replace(/\s{2,}/g, ' ').trim();
     const newBalance = Math.max(0, Math.round(((tenant.balance || 0) - adjAmount) * 100) / 100);
 
-    const { error: upErr } = await supabase
+    const { error: upErr } = await supabaseAdmin
         .from('arms_tenants')
         .update({
             balance: newBalance,
-            notes: newNotes,
+            notes: newNotes || null,
             updated_at: new Date().toISOString()
         })
         .eq('tenant_id', tenantId);
@@ -745,7 +796,7 @@ export async function removeTenantAdjustment(tenantId: number, rawTag: string): 
     invalidateCache('tenants');
     invalidateCache('billing');
     invalidateCache('stats');
-    return true;
+    return { success: true, newBalance };
 }
 
 // ==================== REPAIR VACATION BILLS ====================
@@ -2802,12 +2853,15 @@ export async function calculateUnpaidRent(locationId?: number, forceRefresh = fa
             const totalPaidAllTime = tenantPayments.reduce((s, p) => s + (p.amount || 0), 0);
 
             // ── FIFO allocation: compute paid/balance per month from raw payments ──
-            // This is independent of billing table state — always accurate
+            // Structural baseRent (for 10% late penalties) stays strictly free of one-off [ADJUSTMENT:] charges/credits,
+            // while per-month ledger adjustments update debt obligations accurately.
             const monthRents = expectedMonths.map(month => {
                 const nominalRent = getTenantMonthlyRentForMonth(monthlyRent, tenant.notes, month);
-                const effectiveRent = getEffectiveRent(nominalRent, month, tenant.is_on_vacation || false);
+                const baseRent = getEffectiveRent(nominalRent, month, tenant.is_on_vacation || false);
+                const adjDelta = getMonthAdjustmentDelta(tenant.notes, month, currentMonth);
+                const debtRent = Math.max(0, Math.round((baseRent + adjDelta) * 100) / 100);
                 const isVac = (tenant.is_on_vacation || false) && isVacationMonth(month);
-                return { month, rent: effectiveRent, isVacation: isVac };
+                return { month, rent: debtRent, baseRent, isVacation: isVac };
             });
 
             // Sort payments by date for FIFO
@@ -2850,10 +2904,10 @@ export async function calculateUnpaidRent(locationId?: number, forceRefresh = fa
                 if (ma.balance > 0) {
                     const isCurrent = ma.month === currentMonth;
                     const exemptCurrent = isExemptFromMoveInPenalty(currentMonth, tenant.move_in_date);
-                    // 10% flat monthly late penalty starting on 6th EAT (only when not move-in exempt)
+                    // 10% flat monthly late penalty starting on 6th EAT on structural rent only (only when not move-in exempt)
                     const autoCurPenalty =
                         currentDay >= 6 && !exemptCurrent
-                            ? Math.round(Number(ma.rent || monthlyRent || 0) * 0.10)
+                            ? Math.round(Number(ma.baseRent || monthlyRent || 0) * 0.10)
                             : 0;
                     const monthPenalty = isCurrent ? (dbPenalty > 0 ? dbPenalty : autoCurPenalty) : 0;
 
@@ -2871,9 +2925,10 @@ export async function calculateUnpaidRent(locationId?: number, forceRefresh = fa
 
             // Accurate total penalty: prefer authoritative DB active penalties; fallback only when currentMonth is genuinely unpaid past 5th EAT and not exempt
             const curMonthUnpaid = unpaidMonths.some((u) => u.month === currentMonth && u.balance > 1);
+            const curBaseRent = monthRents.find((m) => m.month === currentMonth)?.baseRent ?? monthlyRent;
             const exemptCurrent = isExemptFromMoveInPenalty(currentMonth, tenant.move_in_date);
             const autoCurPenalty =
-                currentDay >= 6 && !exemptCurrent ? Math.round(Number(monthlyRent || 0) * 0.10) : 0;
+                currentDay >= 6 && !exemptCurrent ? Math.round(Number(curBaseRent || 0) * 0.10) : 0;
             const totalPenalty = dbPenalty > 0 ? dbPenalty : curMonthUnpaid ? autoCurPenalty : 0;
 
             return {

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { topProgress } from '@/components/TopProgressBar';
@@ -39,6 +40,7 @@ import {
     LuFileText,
     LuFilter,
     LuRefreshCw,
+    LuRotateCcw,
     LuSearch,
     LuShield,
     LuSparkles,
@@ -811,6 +813,14 @@ export default function PenaltiesPage() {
                         <FiPrinter size={13} />
                         <span>Print</span>
                     </button>
+
+                    <Link
+                        href="/dashboard/adjustments"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full text-xs font-black text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition"
+                    >
+                        <LuRotateCcw size={13} />
+                        <span>Adjustments &amp; Revert</span>
+                    </Link>
 
                     <button
                         type="button"

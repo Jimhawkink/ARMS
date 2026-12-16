@@ -109,13 +109,13 @@ const PAYMENT_METHODS = [
 ];
 
 const ADJUST_CATEGORY_OPTIONS: AuroraSelectOption[] = [
+    { value: 'Balance Adjustment', label: '⚖️ Arrears Adjust', badge: 'Ledger', badgeTone: 'amber' },
+    { value: 'Credit', label: '🎁 Credit (Deduct)', badge: 'Credit', badgeTone: 'emerald' },
     { value: 'Water', label: '💧 Water Bill', badge: 'Utility', badgeTone: 'blue' },
     { value: 'Electricity', label: '⚡ Electricity', badge: 'Utility', badgeTone: 'amber' },
     { value: 'Garbage', label: '🗑️ Garbage', badge: 'Service', badgeTone: 'slate' },
     { value: 'Repairs', label: '🔧 Repairs', badge: 'Damage', badgeTone: 'rose' },
     { value: 'Roommate', label: '👥 Roommate', badge: 'Shared', badgeTone: 'purple' },
-    { value: 'Balance Adjustment', label: '⚖️ Arrears Adjust', badge: 'Ledger', badgeTone: 'amber' },
-    { value: 'Credit', label: '🎁 Credit (Deduct)', badge: 'Credit', badgeTone: 'emerald' },
 ];
 
 export default function PaymentModal({ isOpen, onClose, tenants, locationId, onPaymentRecorded, initialMethod }: PaymentModalProps) {
@@ -147,7 +147,8 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
     const [adjustMode, setAdjustMode] = useState<'add' | 'set'>('add');
     const [adjustAmount, setAdjustAmount] = useState('200');
     const [adjustTargetBalance, setAdjustTargetBalance] = useState('');
-    const [adjustCategory, setAdjustCategory] = useState('Water');
+    const [adjustCategory, setAdjustCategory] = useState('Balance Adjustment');
+    const [adjustTargetScope, setAdjustTargetScope] = useState<'fifo' | 'month_first'>('fifo');
     const [adjustNote, setAdjustNote] = useState('');
     const [adjusting, setAdjusting] = useState(false);
 
@@ -232,16 +233,25 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
             const now = new Date();
             const curMo = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
             const adjMonth = paymentMonth && paymentMonth <= curMo ? paymentMonth : curMo;
+            const resolvedType =
+                adjustMode === 'set'
+                    ? effectiveDiff < 0
+                        ? 'Credit'
+                        : 'Balance Adjustment'
+                    : adjustCategory;
 
             const res = await addTenantCharge({
                 tenantId: selectedTenantId,
                 amount: effectiveDiff,
-                type: adjustCategory,
+                type: resolvedType,
                 month: adjMonth,
-                description: adjustNote.trim() || (effectiveDiff < 0 ? `Credit / Arrears Reduction` : `${adjustCategory} adjustment`),
+                description:
+                    adjustNote.trim() ||
+                    (effectiveDiff < 0 ? 'Credit / Arrears Reduction' : `${resolvedType} adjustment`),
                 recordedBy: 'Admin',
                 mode: adjustMode,
                 targetBalance: adjustMode === 'set' ? calculatedNewRentBalance : undefined,
+                allocationStrategy: adjustTargetScope,
             });
 
             const confirmedRentBal = typeof res.newBalance === 'number' ? res.newBalance : calculatedNewRentBalance;
@@ -251,6 +261,8 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
             setShowAdjustBalance(false);
             setAdjustTargetBalance('');
             setAdjustNote('');
+            setSelectedMonths(new Set());
+            setAmount(newTotal > 0 ? String(newTotal) : '');
             onPaymentRecorded();
         } catch (err: any) {
             console.error('Failed to update rent arrears:', err);
@@ -285,6 +297,13 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
             setNotes('');
             const n = new Date();
             setPaymentMonth(`${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`);
+            setShowAdjustBalance(false);
+            setAdjustMode('add');
+            setAdjustCategory('Balance Adjustment');
+            setAdjustAmount('200');
+            setAdjustTargetBalance('');
+            setAdjustTargetScope('fifo');
+            setAdjustNote('');
             setShowReceipt(null);
             stkReset();
             loadCallbacks();
@@ -340,6 +359,13 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
     const handleTenantSelect = useCallback((id: number | null) => {
         setSelectedTenantId(id);
         setSelectedMonths(new Set());
+        setShowAdjustBalance(false);
+        setAdjustMode('add');
+        setAdjustCategory('Balance Adjustment');
+        setAdjustAmount('200');
+        setAdjustTargetBalance('');
+        setAdjustTargetScope('fifo');
+        setAdjustNote('');
         const t = tenants.find((x: any) => x.tenant_id === id);
         if (t?.phone) setMpesaPhone(t.phone);
         stkReset();
@@ -828,6 +854,36 @@ export default function PaymentModal({ isOpen, onClose, tenants, locationId, onP
                                                         {effectiveDiff >= 0 ? `+KES ${effectiveDiff.toLocaleString()}` : `-KES ${Math.abs(effectiveDiff).toLocaleString()}`}
                                                     </b>
                                                 </p>
+                                            </div>
+                                        )}
+
+                                        {effectiveDiff < 0 && (
+                                            <div className="flex items-center justify-between gap-2 bg-white/80 px-2 py-1 rounded-lg border border-amber-200/80 text-[10px]">
+                                                <span className="font-bold text-amber-900">Deduct From:</span>
+                                                <div className="flex items-center gap-1">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setAdjustTargetScope('fifo')}
+                                                        className={`px-2 py-0.5 rounded-md font-black transition ${
+                                                            adjustTargetScope === 'fifo'
+                                                                ? 'bg-emerald-600 text-white'
+                                                                : 'bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                                        }`}
+                                                    >
+                                                        Oldest Arrears First (FIFO)
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setAdjustTargetScope('month_first')}
+                                                        className={`px-2 py-0.5 rounded-md font-black transition ${
+                                                            adjustTargetScope === 'month_first'
+                                                                ? 'bg-indigo-600 text-white'
+                                                                : 'bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                                        }`}
+                                                    >
+                                                        {paymentMonth} First
+                                                    </button>
+                                                </div>
                                             </div>
                                         )}
 

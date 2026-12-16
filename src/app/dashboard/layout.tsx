@@ -41,6 +41,7 @@ import {
     LuMessageSquare,
     LuMinimize2,
     LuPlus,
+    LuRotateCcw,
     LuSearch,
     LuSend,
     LuSettings,
@@ -176,6 +177,13 @@ const MENU_GROUPS: NavGroup[] = [
                 icon: LuZap,
                 requiredPerm: 'can_view_reports',
                 keywords: '10 percent late fee waive',
+            },
+            {
+                href: '/dashboard/adjustments',
+                label: 'Adjustments & Revert',
+                icon: LuRotateCcw,
+                requiredPerm: 'can_manage_billing',
+                keywords: 'adjustments revert arrears credit water undo restore penalty',
             },
             {
                 href: '/dashboard/checklists',

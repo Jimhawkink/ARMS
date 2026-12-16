@@ -17,6 +17,7 @@ export const ROUTE_PERMISSIONS: Record<string, keyof RolePermissions | 'super_ad
     '/dashboard/demand-letters':'can_issue_demand_letters',
     '/dashboard/tenants':       'can_manage_tenants',
     '/dashboard/billing':       'can_manage_billing',
+    '/dashboard/adjustments':   'can_manage_billing',
     '/dashboard/payments':      'can_record_payments',
     '/dashboard/unpaid':        'can_view_reports',
     '/dashboard/units':         'can_manage_units',

@@ -110,16 +110,16 @@ export default function AddChargeModal({
 
     const handleRemoveAdjustment = async (rawTag?: string) => {
         if (!selectedTenantId || !rawTag) return;
-        if (!confirm('Are you sure you want to remove this adjustment? The tenant balance will be decreased accordingly.')) return;
+        if (!confirm('Revert this adjustment? Both tenant balance and monthly billing ledger will be restored automatically.')) return;
 
         setDeletingTag(rawTag);
         try {
-            await removeTenantAdjustment(selectedTenantId, rawTag);
-            toast.success('Adjustment removed successfully.');
+            const res = await removeTenantAdjustment(selectedTenantId, rawTag);
+            toast.success(res.message || 'Adjustment reverted & billing synced.');
             if (onSuccess) onSuccess();
             onClose();
         } catch (err: any) {
-            toast.error(err.message || 'Failed to remove adjustment.');
+            toast.error(err.message || 'Failed to revert adjustment.');
         } finally {
             setDeletingTag(null);
         }
